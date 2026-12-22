@@ -1,0 +1,47 @@
+{{define "content"}}
+{{$d := .Data}}
+<header class="page-head">
+  <div><p class="kicker"><a href="/hours/approvals">Approvals</a></p><h1>{{$d.Name}}, week of <em>{{date $d.Week}}.</em></h1></div>
+  <span class="pill">{{sheetLabel $d.Sheet.Status}}</span>
+</header>
+
+{{with $d.Fix}}<p class="flash flash-error" role="alert">{{.}}</p>{{end}}
+
+<section class="card">
+  <div class="table-wrap"><table class="table">
+    <thead><tr>{{range $d.Days}}<th class="right">{{weekday .Day}}<br>{{date .Day}}</th>{{end}}<th class="right">Total</th></tr></thead>
+    <tbody><tr>{{range $d.Days}}<td class="num">{{if .Minutes}}{{duration .Minutes}}{{else}}<span class="muted">0</span>{{end}}</td>{{end}}<td class="num"><strong>{{duration $d.Total}}</strong></td></tr></tbody>
+  </table></div>
+</section>
+
+<section class="card">
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Day</th><th>Task</th><th>Note</th><th class="right">Time</th></tr></thead>
+    <tbody>
+    {{range $d.Entries}}<tr>
+      <td class="nowrap mono">{{weekday .Day}} {{date .Day}}</td>
+      <td><a href="/tasks/{{.TaskID}}"><span class="key">{{taskkey .TaskID}}</span> {{.Title}}</a></td>
+      <td>{{.Note}}</td>
+      <td class="num">{{duration .Minutes}}</td>
+    </tr>{{end}}
+    </tbody>
+  </table></div>
+  {{template "pager" $d.Pager}}
+</section>
+
+{{if eq $d.Sheet.Status "submitted"}}
+<section class="card">
+  <form method="post" action="/hours/approvals/{{$d.UserID}}/{{$d.Week}}/approve" class="row">
+    <input type="hidden" name="submitted_at" value="{{$d.Sheet.SubmittedAt}}">
+    <button class="btn btn-primary">Approve week</button>
+  </form>
+  <form method="post" action="/hours/approvals/{{$d.UserID}}/{{$d.Week}}/reject" class="form-row">
+    <input type="hidden" name="submitted_at" value="{{$d.Sheet.SubmittedAt}}">
+    <label class="field">What needs fixing <input type="text" name="note" value="{{$d.Reason}}" required maxlength="500" autocomplete="off"></label>
+    <button class="btn btn-danger">Send back</button>
+  </form>
+</section>
+{{else if eq $d.Sheet.Status "rejected"}}
+<p class="muted">Sent back: {{$d.Sheet.Note}}</p>
+{{end}}
+{{end}}

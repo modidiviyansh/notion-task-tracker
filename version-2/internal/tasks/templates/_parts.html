@@ -1,0 +1,24 @@
+{{define "tasks-assets"}}<link rel="stylesheet" href="{{asset "tasks/tasks.css"}}">
+<script src="{{asset "tasks/tasks.js"}}" defer></script>{{end}}
+
+{{define "task-who"}}{{if .Assignees}}<span class="avatars">{{range $i, $p := .Assignees}}{{if lt $i 4}}{{template "avatar" $p.Name}}{{end}}{{end}}</span>{{if gt (len .Assignees) 4}} <span class="mono muted">+{{sub (len .Assignees) 4}}</span>{{end}}{{else if .Open}}<span class="pill pill-warn">No owner</span>{{end}}{{end}}
+
+{{define "task-due"}}{{if .DueDate}}<span class="mono due{{if .Overdue}} is-late{{end}}">{{date .DueDate}}</span>{{if .Overdue}} <span class="pill pill-bad">{{late .DaysLate}}</span>{{end}}{{end}}{{end}}
+
+{{define "task-context"}}{{if .ParentID}}<span class="truncate">in {{if .ParentVisible}}<a href="/tasks/{{.ParentID}}">{{taskkey .ParentID}} {{.ParentTitle}}</a>{{else}}{{taskkey .ParentID}} {{.ParentTitle}}{{end}}</span>{{end}}{{if .ProjectName}}<span class="nowrap">#{{.ProjectSlug}}</span>{{end}}{{if .Subtasks}}<span class="nowrap" title="Subtasks done">{{.SubtasksDone}}/{{.Subtasks}}</span>{{end}}{{end}}
+
+{{define "task-preview"}}
+<div class="row">
+  {{if .Title}}<strong>{{.Title}}</strong>{{else}}<span class="muted">Add a few words for the title.</span>{{end}}
+  {{if .Due}}<span class="pill pill-info">Due {{weekday .Due}}</span>{{end}}
+  {{template "priority" .Priority}}
+  {{range .People}}<span class="pill">@ {{.}}</span>{{else}}{{if not .Assignees}}{{if not .Problems}}<span class="pill">For you</span>{{end}}{{end}}{{end}}
+  {{if .ProjectName}}<span class="pill"># {{.ProjectName}}</span>{{end}}
+</div>
+{{range .Problems}}<p class="hint"><span class="pill pill-warn">Check</span> {{.}}</p>{{end}}
+{{end}}
+
+{{define "task-people"}}<fieldset class="people">
+  <legend>Assignees</legend>
+  {{range .}}<label><input type="checkbox" name="assignee" value="{{.ID}}"{{if .On}} checked{{end}}> {{.Name}}</label>{{end}}
+</fieldset>{{end}}

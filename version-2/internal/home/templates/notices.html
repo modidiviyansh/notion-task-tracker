@@ -1,0 +1,46 @@
+{{define "head"}}<link rel="stylesheet" href="{{asset "home/home.css"}}">{{end}}
+{{define "content"}}
+{{$admin := .User.IsAdmin}}
+<header class="page-head">
+  <div><p class="kicker">UpNotices</p><h1>Heads <em>up.</em></h1></div>
+</header>
+{{with .Data}}
+{{if $admin}}
+<section class="card">
+  <h2 class="card-title">Post a notice</h2>
+  {{if .Error}}<p class="flash flash-error" role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/notices" class="stack">
+    {{template "noticefields" .Form}}
+    <label class="check"><input type="checkbox" name="chat" value="1"{{if .Form.Chat}} checked{{end}}> Also post to Google Chat</label>
+    <div class="row"><button class="btn btn-primary">Post notice</button></div>
+  </form>
+</section>
+{{end}}
+{{range .Notices}}
+<article class="card notice{{if .Pinned}} is-pinned{{end}}{{if .Expired}} is-expired{{end}}">
+  <p class="kicker">{{if .Pinned}}Pinned · {{end}}{{date .CreatedAt}} · {{.Author}}</p>
+  <h2>{{.Title}}</h2>
+  {{if .Body}}<div class="prose">{{markdown .Body}}</div>{{end}}
+  {{if .Expired}}<p><span class="pill">Expired {{date .ExpiresOn}}</span></p>{{else if .ExpiresOn}}<p class="hint">Shown until {{date .ExpiresOn}}</p>{{end}}
+  {{if $admin}}
+  <div class="row notice-actions">
+    <a class="btn btn-sm" href="/notices/{{.ID}}">Edit</a>
+    <form method="post" action="/notices/{{.ID}}/pin">
+      <input type="hidden" name="pinned" value="{{if .Pinned}}0{{else}}1{{end}}">
+      <button class="btn btn-sm">{{if .Pinned}}Unpin{{else}}Pin{{end}}</button>
+    </form>
+    {{if not .Expired}}<form method="post" action="/notices/{{.ID}}/expire">
+      <button class="btn btn-sm" data-confirm="Take this notice down now?">Expire</button>
+    </form>{{end}}
+    <form method="post" action="/notices/{{.ID}}/delete">
+      <button class="btn btn-sm btn-danger" data-confirm="Delete this notice for good?">Delete</button>
+    </form>
+  </div>
+  {{end}}
+</article>
+{{else}}
+<div class="card empty"><p class="big">All quiet <em>up here.</em></p><p>No notices right now.</p></div>
+{{end}}
+{{template "pager" .Pager}}
+{{end}}
+{{end}}

@@ -1,0 +1,91 @@
+{{define "head"}}<link rel="stylesheet" href="{{asset "analytics/analytics.css"}}">{{end}}
+{{define "content"}}
+<div class="uply">
+<header class="page-head">
+  <div><p class="kicker">Uplytics</p><h1>{{if .Data.Team}}How we're <em>rising.</em>{{else}}Your <em>numbers.</em>{{end}}</h1></div>
+</header>
+
+{{with .Data.Team}}
+<div class="stats">
+  <a class="stat{{if .Counts.Slipping}} is-bad{{end}}" href="/tasks?tab=slipping"><span class="stat-value">{{.Counts.Slipping}}</span><span class="stat-label">Slipping</span></a>
+  <a class="stat" href="/tasks?tab=unowned"><span class="stat-value">{{.Counts.Unowned}}</span><span class="stat-label">Needs an owner</span></a>
+  <a class="stat" href="/tasks?tab=focus"><span class="stat-value">{{.Counts.Open}}</span><span class="stat-label">Open</span></a>
+  <a class="stat" href="/tasks?tab=shipped"><span class="stat-value">{{.Counts.ShippedThisWeek}}</span><span class="stat-label">Shipped this week</span></a>
+</div>
+
+<div class="grid grid-2">
+  <section class="card">
+    <h2 class="card-title">Open work by priority</h2>
+    {{if .Priorities.Total}}{{template "bars" .Priorities}}{{else}}<p class="muted">Nothing open. All caught up.</p>{{end}}
+  </section>
+  <section class="card">
+    <h2 class="card-title">Delivery record</h2>
+    {{if .Record.Shipped}}
+      <p class="rate">{{if .Record.HasRate}}<strong>{{.Record.Rate}}%</strong> <span class="muted">of dated work shipped on time</span>{{else}}<span class="muted">No dated work shipped yet.</span>{{end}}</p>
+      {{template "bars" .Delivery}}
+    {{else}}<p class="muted">Nothing shipped yet. The first one is on its way up.</p>{{end}}
+  </section>
+  <section class="card">
+    <h2 class="card-title">Workload</h2>
+    <p class="hint">Open tasks per person. A shared task counts for each.</p>
+    {{template "bars" .Workload}}
+  </section>
+  <section class="card">
+    <h2 class="card-title">Hours per person</h2>
+    <p class="hint">The last {{$.Data.Weeks}} weeks.</p>
+    {{if .Hours.Total}}{{template "bars" .Hours}}{{else}}<p class="muted">No hours logged yet.</p>{{end}}
+  </section>
+</div>
+
+<section class="card">
+  <h2 class="card-title">Person by person</h2>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Name</th><th class="right">Open</th><th class="right">Slipping</th><th class="right">Shipped this week</th><th class="right">On time</th><th class="right">Late</th><th class="right">Hours this week</th><th class="right">Hours, {{$.Data.Weeks}} weeks</th></tr></thead>
+    <tbody>
+    {{range .People}}<tr{{if not .Active}} class="muted"{{end}}>
+      <td><span class="person">{{template "avatar" .Name}} {{.Name}}{{if not .Active}} <span class="pill">Deactivated</span>{{end}}</span></td>
+      <td class="num">{{.Open}}</td>
+      <td class="num{{if .Slipping}} is-late{{end}}">{{.Slipping}}</td>
+      <td class="num">{{.ShippedWeek}}</td>
+      <td class="num">{{.OnTime}}</td>
+      <td class="num">{{.Late}}</td>
+      <td class="num">{{duration .Week}}</td>
+      <td class="num">{{duration .Window}}</td>
+    </tr>{{end}}
+    </tbody>
+  </table></div>
+  {{template "pager" .Pager}}
+</section>
+
+<section class="card">
+  <h2 class="card-title">Hours per project</h2>
+  <p class="hint">The last {{$.Data.Weeks}} weeks.</p>
+  {{if .Projects.Total}}{{template "bars" .Projects}}{{else}}<p class="muted">No hours logged yet.</p>{{end}}
+</section>
+
+<h2 class="own-title">Your <em>own.</em></h2>
+{{end}}
+
+{{with .Data.Own}}
+<div class="stats">
+  <a class="stat" href="/tasks?tab=mine"><span class="stat-value">{{.Counts.Open}}</span><span class="stat-label">Open</span></a>
+  <div class="stat{{if .Counts.Slipping}} is-bad{{end}}"><span class="stat-value">{{.Counts.Slipping}}</span><span class="stat-label">Slipping</span></div>
+  <div class="stat"><span class="stat-value">{{.Counts.ShippedThisWeek}}</span><span class="stat-label">Shipped this week</span></div>
+  <div class="stat"><span class="stat-value">{{.Record.Shipped}}</span><span class="stat-label">Shipped in all</span></div>
+  <div class="stat"><span class="stat-value">{{if .Record.HasRate}}{{.Record.Rate}}%{{else}}–{{end}}</span><span class="stat-label">On time</span></div>
+</div>
+
+<div class="grid grid-2">
+  <section class="card">
+    <h2 class="card-title">Hours by week</h2>
+    {{if .Weeks.Total}}{{template "bars" .Weeks}}{{else}}<p class="muted">No hours in the last {{$.Data.Weeks}} weeks. <a href="/hours">Log hours</a></p>{{end}}
+  </section>
+  <section class="card">
+    <h2 class="card-title">Hours by task</h2>
+    <p class="hint">The last {{$.Data.Weeks}} weeks.</p>
+    {{if .Tasks.Total}}{{template "bars" .Tasks}}{{else}}<p class="muted">Nothing logged yet.</p>{{end}}
+  </section>
+</div>
+{{end}}
+</div>
+{{end}}

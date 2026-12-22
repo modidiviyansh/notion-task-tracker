@@ -1,0 +1,15 @@
+.doc-search { flex: 1 1 220px; max-width: 420px; }
+.toolbar-row .doc-search { width: 100%; }
+.doc-row a, .doc-hit a { color: inherit; font-weight: 600; text-decoration: none; }
+.doc-row a:hover, .doc-hit a:hover { color: var(--link); }
+.doc-hit p { flex: 1 0 100%; margin: 0; }
+.doc-hit mark { background: var(--gold); color: var(--ink); border-radius: 3px; }
+.list-row.doc-row { padding-left: calc(var(--depth) * 20px); }
+@media (max-width: 600px) { .list-row.doc-row { padding-left: calc(var(--depth) * 8px); } }
+.doc-starters { justify-content: center; }
+.doc-editor textarea[name="body"] { font: 13px/1.6 var(--f-mono); min-height: 55vh; }
+.doc-panes { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; }
+.doc-preview { margin: 0; max-height: 75vh; overflow: auto; }
+.doc-conflict { border-color: var(--bad); }
+.doc-delete summary { color: var(--bad); cursor: pointer; }
+.doc-delete form { margin-top: 8px; }

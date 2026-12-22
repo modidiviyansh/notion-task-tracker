@@ -1,0 +1,19 @@
+{{define "content"}}
+<header class="page-head">
+  <div><p class="kicker"><a href="/leave">UpLeave</a></p><h1>Leave to <em>approve.</em></h1></div>
+</header>
+
+{{range .Data.Requests}}<section class="card">
+  <div class="row between">
+    <span class="person">{{template "avatar" .Name}} <strong>{{.Name}}</strong></span>
+    <span class="mono">{{date .Start}}{{if ne .Start .End}} to {{date .End}}{{end}}{{if .Half}}, half day{{end}}</span>
+  </div>
+  <p><span class="pill">{{kindLabel .Kind}}</span> {{.Reason}}</p>
+  <form method="post" action="/leave/{{.ID}}/approve" class="form-row">
+    <label class="field">Note (optional) <input type="text" name="note" maxlength="500" autocomplete="off"></label>
+    <button class="btn btn-primary">Approve</button>
+    <button class="btn btn-danger" formaction="/leave/{{.ID}}/reject">Reject</button>
+  </form>
+</section>{{else}}<section class="card"><div class="empty"><p>All caught up. Nothing is waiting.</p></div></section>{{end}}
+{{template "pager" .Data.Pager}}
+{{end}}

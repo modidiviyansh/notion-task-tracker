@@ -1,0 +1,12 @@
+# Private task data must never reach the build.
+data/
+**/*.csv
+.env*
+.local/
+bin/
+**/*.db
+**/*.db-*
+**/*_test.go
+*.md
+Dockerfile
+.dockerignore

@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - master
+    paths: ['version-1/**', '.github/workflows/deploy-pages.yml']
   schedule:
     # Automatically refresh live Notion data every 6 hours
     - cron: '0 */6 * * *'

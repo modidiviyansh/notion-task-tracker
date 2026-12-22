@@ -1,0 +1,17 @@
+{{define "head"}}{{template "docs-head" .}}{{end}}
+{{define "content"}}
+{{$d := .Data.Doc}}
+<header class="page-head">
+  <div><p class="kicker"><a href="/docs">UpDocs</a> / <a href="/docs/{{$d.ID}}">{{$d.Title}}</a></p><h1>Page <em>history.</em></h1></div>
+</header>
+<section class="card">
+  <ul class="list">
+    <li class="list-row"><a class="grow" href="/docs/{{$d.ID}}">{{$d.Title}}</a>
+      <span class="pill pill-ok">Current</span> <span>{{$d.UpdaterName}}</span> <span class="key">{{datetime $d.UpdatedAt}}</span></li>
+    {{range .Data.Revisions}}<li class="list-row"><a class="grow" href="/docs/{{$d.ID}}/history/{{.ID}}">{{.Title}}</a>
+      <span>{{.Who}}</span> <span class="key">{{datetime .When}}</span></li>{{end}}
+  </ul>
+  {{if not .Data.Revisions}}<p class="muted">No earlier versions yet.</p>{{end}}
+  <p class="hint">The last {{.Data.Keep}} earlier versions are kept.</p>
+</section>
+{{end}}

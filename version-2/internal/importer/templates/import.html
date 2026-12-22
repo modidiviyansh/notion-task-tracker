@@ -1,0 +1,71 @@
+{{define "content"}}
+<header class="page-head">
+  <div><p class="kicker"><a href="/team">UpTeam</a></p><h1>Bring it <em>over.</em></h1></div>
+  <div class="row"><a class="btn" href="/team/export">Export CSV</a></div>
+</header>
+
+{{with .Data.Preview}}
+<section class="card">
+  <h2 class="card-title">Preview: nothing is saved yet</h2>
+  <p><strong>{{.Read}}</strong> rows read. <strong>{{$.Data.Created}}</strong> new tasks, <strong>{{$.Data.Updated}}</strong> to update.</p>
+  {{if $.Data.Updated}}<p class="hint">Updating replaces the title, status, priority, dates, description and assignees of those tasks with what is in the file.</p>{{end}}
+  <div class="row">
+    <form method="post" action="/team/import">
+      <input type="hidden" name="apply" value="{{$.Data.Token}}">
+      <button class="btn btn-primary">Apply import</button>
+    </form>
+    <a class="btn btn-ghost" href="/team/import">Cancel</a>
+  </div>
+</section>
+
+{{if .Unmatched}}
+<section class="card">
+  <h2 class="card-title">Names nobody on the team has</h2>
+  <p class="hint">Add these people in UpTeam and upload again, or those tasks arrive without them.</p>
+  <ul class="list">{{range .Unmatched}}<li class="list-row"><span class="grow">{{.Name}}</span><span class="muted">{{.Count}} tasks</span></li>{{end}}</ul>
+</section>
+{{end}}
+
+{{if .Matched}}
+<section class="card">
+  <h2 class="card-title">Assignees matched</h2>
+  <ul class="list">{{range .Matched}}<li class="list-row"><span class="grow">{{.From}} → <strong>{{.To}}</strong></span><span class="muted">{{.Count}} tasks</span></li>{{end}}</ul>
+</section>
+{{end}}
+
+{{range .Groups}}
+<section class="card">
+  <h2 class="card-title">{{.Kind}} <span class="pill pill-warn">{{.Count}}</span></h2>
+  <ul class="list">{{range .Examples}}<li class="list-row"><span class="key">Row {{.Row}}</span><span class="grow">{{.Detail}}</span></li>{{end}}</ul>
+  {{if gt .Count (len .Examples)}}<p class="hint">Only the first {{len .Examples}} are listed.</p>{{end}}
+</section>
+{{end}}
+
+{{if .Sample}}
+<section class="card">
+  <h2 class="card-title">First rows, as they will arrive</h2>
+  <p class="hint">Check that the dates read the right way round.</p>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Title</th><th>Status</th><th>Priority</th><th>Due</th><th>Completed</th><th>Assignees</th></tr></thead>
+    <tbody>{{range .Sample}}<tr>
+      <td>{{if .Subtask}}<span class="muted">Subtask:</span> {{end}}{{.Title}}</td>
+      <td>{{template "status" .Status}}</td>
+      <td>{{template "priority" .Priority}}</td>
+      <td class="nowrap">{{date .Due}}</td>
+      <td class="nowrap">{{date .Completed}}</td>
+      <td>{{.People}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+</section>
+{{end}}
+{{else}}
+<section class="card narrow">
+  <h2 class="card-title">Import from Notion</h2>
+  <p>Upload the CSV export of the Notion tasks. You see a preview before anything is saved, and uploading the same tasks again updates them instead of adding copies.</p>
+  <form method="post" action="/team/import" enctype="multipart/form-data" class="stack">
+    <label class="field">CSV file, up to 5 MB <input type="file" name="file" accept=".csv,text/csv" required></label>
+    <button class="btn btn-primary">Preview</button>
+  </form>
+</section>
+{{end}}
+{{end}}

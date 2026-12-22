@@ -1,0 +1,356 @@
+package tasks
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"updesk/internal/core"
+	"updesk/internal/dates"
+	"updesk/internal/store"
+)
+
+const maxLine = 2000 // bytes of a quick-add line
+
+// draft is a quick-add line with its names looked up.
+type draft struct {
+	Title, Due  string
+	Priority    int
+	Assignees   []int64  // nil when nobody was named: the creator
+	People      []string // names of those matched
+	ProjectID   int64
+	ProjectName string
+	Problems    []string // what could not be matched; never silently dropped
+}
+
+func (f *feature) resolve(ctx context.Context, line string) (draft, error) {
+	line, err := f.joinNames(ctx, line)
+	if err != nil {
+		return draft{}, err
+	}
+	q := dates.Parse(line, f.app.Now())
+	d := draft{Title: q.Title, Due: q.Due, Priority: q.Priority}
+	if len(q.Assignees) > 0 {
+		d.Assignees = []int64{}
+	}
+	for _, name := range q.Assignees[:min(len(q.Assignees), 20)] {
+		person, err := f.store.UserByName(ctx, name)
+		var in store.InputError
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			d.Problems = append(d.Problems, "Nobody on the team matches @"+name+".")
+		case errors.As(err, &in):
+			d.Problems = append(d.Problems, string(in))
+		case err != nil:
+			return d, err
+		case !slices.Contains(d.Assignees, person.ID):
+			d.Assignees = append(d.Assignees, person.ID)
+			d.People = append(d.People, person.Name)
+		}
+	}
+	if q.Project != "" {
+		p, err := f.store.ProjectBySlug(ctx, q.Project)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			d.Problems = append(d.Problems, "There is no project #"+q.Project+".")
+		case err != nil:
+			return d, err
+		case p.Archived:
+			d.Problems = append(d.Problems, "Project #"+q.Project+" is archived.")
+		default:
+			d.ProjectID, d.ProjectName = p.ID, p.Name
+		}
+	}
+	return d, nil
+}
+
+// joinNames closes up a full name typed after "@" ("@Ravi Kumar" becomes
+// "@RaviKumar"), because dates.Parse reads one word as a name.
+func (f *feature) joinNames(ctx context.Context, line string) (string, error) {
+	if !strings.Contains(line, "@") {
+		return line, nil
+	}
+	users, err := f.store.ActiveUsers(ctx)
+	if err != nil {
+		return "", err
+	}
+	// The longest first: "Ravi Kumar Verma" before "Ravi Kumar".
+	slices.SortStableFunc(users, func(a, b core.User) int {
+		return len(strings.Fields(b.Name)) - len(strings.Fields(a.Name))
+	})
+	const stops = ".,;:!?"
+	words := strings.Fields(line)
+	for i := 0; i < len(words); i++ {
+		if !strings.HasPrefix(words[i], "@") {
+			continue
+		}
+		for _, u := range users {
+			name := strings.Fields(u.Name)
+			if len(name) < 2 || i+len(name) > len(words) {
+				continue
+			}
+			typed := strings.Join(words[i:i+len(name)], " ")
+			bare := strings.TrimRight(typed, stops)
+			if !strings.EqualFold(bare, strings.TrimRight("@"+strings.Join(name, " "), stops)) {
+				continue
+			}
+			joined := strings.Map(func(r rune) rune {
+				if unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsNumber(r) {
+					return r
+				}
+				return -1
+			}, u.Name)
+			words = slices.Replace(words, i, i+len(name), "@"+joined+typed[len(bare):])
+			break
+		}
+	}
+	return strings.Join(words, " "), nil
+}
+
+// problems is everything that stops a draft from being saved as it is.
+func (d draft) problems() []string {
+	if d.Title == "" {
+		return append([]string{"Give the task a title."}, d.Problems...)
+	}
+	return d.Problems
+}
+
+func (d draft) form(u *core.User, parent int64) taskForm {
+	form := taskForm{
+		Title: d.Title, Body: store.BodyTemplate, Status: "todo", Priority: d.Priority, Due: d.Due,
+		ProjectID: d.ProjectID, Assignees: d.Assignees, ParentID: parent,
+	}
+	if form.Assignees == nil {
+		form.Assignees = []int64{u.ID}
+	}
+	return form
+}
+
+func (d draft) newTask(parent int64) store.NewTask {
+	return store.NewTask{
+		Title: d.Title, Priority: d.Priority, DueDate: d.Due,
+		ProjectID: d.ProjectID, ParentID: parent, Assignees: d.Assignees,
+	}
+}
+
+// taskForm is what the fields of the new and edit forms hold.
+type taskForm struct {
+	Title, Body, Status, Due string
+	Priority                 int
+	ProjectID, ParentID      int64
+	Assignees                []int64
+}
+
+type option struct {
+	ID   int64
+	Name string
+	On   bool
+}
+
+// choices are the project and people pickers. keepProject and keep name what a
+// task already has, so saving it does not silently drop an archived project or a
+// deactivated person.
+func (f *feature) choices(ctx context.Context, chosen []int64, keepProject int64, keep []store.Person) ([]store.Project, []option, error) {
+	projects, err := f.store.Projects(ctx, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	if keepProject != 0 && !slices.ContainsFunc(projects, func(p store.Project) bool { return p.ID == keepProject }) {
+		p, err := f.store.ProjectByID(ctx, keepProject)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, nil, err
+		}
+		if err == nil {
+			projects = append(projects, p)
+		}
+	}
+	users, err := f.store.ActiveUsers(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var people []option
+	listed := map[int64]bool{}
+	for _, x := range users {
+		listed[x.ID] = true
+		people = append(people, option{x.ID, x.Name, slices.Contains(chosen, x.ID)})
+	}
+	for _, p := range keep {
+		if !listed[p.ID] {
+			people = append(people, option{p.ID, p.Name, slices.Contains(chosen, p.ID)})
+		}
+	}
+	return projects, people, nil
+}
+
+type newData struct {
+	Form     taskForm
+	Projects []store.Project
+	People   []option
+	Parent   *store.Task
+	Problems []string
+}
+
+func (f *feature) renderNew(w http.ResponseWriter, r *http.Request, u *core.User, form taskForm, problems []string) {
+	d := newData{Form: form, Problems: problems}
+	var err error
+	if form.ParentID != 0 {
+		parent, err := f.store.Get(r.Context(), u, form.ParentID)
+		if err != nil {
+			f.fail(w, r, u, err)
+			return
+		}
+		d.Parent = &parent
+	}
+	if d.Projects, d.People, err = f.choices(r.Context(), form.Assignees, 0, nil); err != nil {
+		f.fail(w, r, u, err)
+		return
+	}
+	page := core.Page{Title: "New task", Nav: "tasks", Data: d}
+	if len(problems) > 0 {
+		page.Status = http.StatusBadRequest
+	}
+	f.views.Render(w, r, u, "new.html", page)
+}
+
+func (f *feature) newForm(w http.ResponseWriter, r *http.Request, u *core.User) {
+	form := draft{}.form(u, number(r.URL.Query().Get("parent")))
+	f.renderNew(w, r, u, form, nil)
+}
+
+// postedIDs reads the ticked people: never nil, sorted, without repeats.
+func postedIDs(values []string) []int64 {
+	ids := []int64{}
+	for _, v := range values[:min(len(values), 100)] {
+		if id := number(v); id != 0 {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+// priorityOf reads the priority menu; nonsense is left for the store to refuse.
+func priorityOf(s string) int {
+	if s == "" {
+		return 0
+	}
+	p, err := strconv.Atoi(s)
+	if err != nil {
+		return -1
+	}
+	return p
+}
+
+func (f *feature) create(w http.ResponseWriter, r *http.Request, u *core.User) {
+	p := r.PostForm
+	form := taskForm{
+		Title: p.Get("title"), Body: p.Get("body"), Status: p.Get("status"), Due: p.Get("due"),
+		Priority: priorityOf(p.Get("priority")), ProjectID: number(p.Get("project")),
+		ParentID: number(p.Get("parent")), Assignees: postedIDs(p["assignee"]),
+	}
+	id, err := f.store.Create(r.Context(), u, store.NewTask{
+		Title: form.Title, Body: form.Body, Status: form.Status, Priority: form.Priority, DueDate: form.Due,
+		ProjectID: form.ProjectID, ParentID: form.ParentID, Assignees: form.Assignees,
+	})
+	var in store.InputError
+	switch {
+	case errors.As(err, &in):
+		f.renderNew(w, r, u, form, []string{string(in)})
+		return
+	case err != nil:
+		f.fail(w, r, u, err)
+		return
+	}
+	f.app.Flash(w, "ok", core.Key(id)+" added.")
+	to := taskPath(id)
+	if form.ParentID != 0 {
+		to = taskPath(form.ParentID) + "#subtasks"
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// addLine saves a typed line. When a name, project or title will not do, nothing
+// is saved: the full form comes back filled in. ok says a task was made.
+func (f *feature) addLine(w http.ResponseWriter, r *http.Request, u *core.User, line string, parent int64) (id int64, d draft, ok bool) {
+	if len(line) > maxLine {
+		f.app.BadRequest(w, r, u, "That line is too long. Add a short title, then write the rest in the description.")
+		return
+	}
+	d, err := f.resolve(r.Context(), line)
+	if err != nil {
+		f.fail(w, r, u, err)
+		return
+	}
+	if problems := d.problems(); len(problems) > 0 {
+		f.renderNew(w, r, u, d.form(u, parent), problems)
+		return
+	}
+	id, err = f.store.Create(r.Context(), u, d.newTask(parent))
+	var in store.InputError
+	switch {
+	case errors.As(err, &in):
+		f.renderNew(w, r, u, d.form(u, parent), []string{string(in)})
+	case err != nil:
+		f.fail(w, r, u, err)
+	default:
+		ok = true
+	}
+	return
+}
+
+// quick is UpAdd: it saves the line and returns to the page it was typed on.
+func (f *feature) quick(w http.ResponseWriter, r *http.Request, u *core.User) {
+	id, d, ok := f.addLine(w, r, u, r.PostFormValue("text"), 0)
+	if !ok {
+		return
+	}
+	message := "Added " + core.Key(id)
+	if d.Due != "" {
+		message += ", due " + core.FormatDate(d.Due, f.app.Now())
+	}
+	if len(d.People) > 0 {
+		message += ", for " + strings.Join(d.People, " and ")
+	}
+	f.app.Flash(w, "ok", message+".")
+	to := f.cameFrom(r)
+	if to == "" {
+		to = taskPath(id)
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// cameFrom is the page of this site that sent the request, or "".
+func (f *feature) cameFrom(r *http.Request) string {
+	ref, err := url.Parse(r.Referer())
+	if err != nil || ref.Host == "" {
+		return ""
+	}
+	base, err := url.Parse(f.app.Config.BaseURL)
+	if err != nil || ref.Host != r.Host && ref.Host != base.Host {
+		return ""
+	}
+	// The first two cannot be fetched again, and the full form is done with.
+	if ref.Path == "/tasks/quick" || ref.Path == "/tasks/new" || strings.HasSuffix(ref.Path, "/subtasks") {
+		return ""
+	}
+	return core.SafeNext(ref.RequestURI())
+}
+
+// preview shows what UpAdd understood, while it is being typed.
+func (f *feature) preview(w http.ResponseWriter, r *http.Request, u *core.User) {
+	line := strings.TrimSpace(r.URL.Query().Get("text"))
+	if line == "" || len(line) > maxLine {
+		return
+	}
+	d, err := f.resolve(r.Context(), line)
+	if err != nil {
+		f.fail(w, r, u, err)
+		return
+	}
+	f.views.Fragment(w, r, "task-preview", d)
+}

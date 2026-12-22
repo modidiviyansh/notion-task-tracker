@@ -1,0 +1,107 @@
+{{define "layout"}}<!doctype html>
+<html lang="en"{{if .Theme}} data-theme="{{.Theme}}"{{end}}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if .Title}}{{.Title}} · {{end}}UpDesk</title>
+<meta name="theme-color" content="#050a1f">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="{{asset "core/icon-192.png"}}">
+<link rel="apple-touch-icon" href="{{asset "core/icon-192.png"}}">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Instrument+Serif:ital@1&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="{{asset "core/app.css"}}">
+<script src="{{asset "core/app.js"}}" defer></script>
+{{block "head" .}}{{end}}
+</head>
+{{if and .User (not .Bare)}}<body class="app">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  {{template "brand"}}
+  <button type="button" class="btn btn-sm menu-button" popovertarget="nav">Menu</button>
+</header>
+<nav class="side" id="nav" popover aria-label="Main">
+  {{template "brand"}}
+  <ul class="nav">
+    <li><a href="/"{{if eq .Nav "next"}} aria-current="page"{{end}}>UpNext</a></li>
+    <li><a href="/board"{{if eq .Nav "board"}} aria-current="page"{{end}}>UpBoard</a></li>
+    <li><a href="/tasks"{{if eq .Nav "tasks"}} aria-current="page"{{end}}>UpTasks</a></li>
+    <li><a href="/docs"{{if eq .Nav "docs"}} aria-current="page"{{end}}>UpDocs</a></li>
+    <li><a href="/hours"{{if eq .Nav "hours"}} aria-current="page"{{end}}>UpHours</a></li>
+    <li><a href="/leave"{{if eq .Nav "leave"}} aria-current="page"{{end}}>UpLeave</a></li>
+    <li><a href="/analytics"{{if eq .Nav "analytics"}} aria-current="page"{{end}}>Uplytics</a></li>
+    <li><a href="/notices"{{if eq .Nav "notices"}} aria-current="page"{{end}}>UpNotices</a></li>
+    <li><a href="/links"{{if eq .Nav "links"}} aria-current="page"{{end}}>UpLinks</a></li>
+    {{if .User.IsAdmin}}<li><a href="/team"{{if eq .Nav "team"}} aria-current="page"{{end}}>UpTeam</a></li>{{end}}
+  </ul>
+  <div class="side-foot">
+    <ul class="nav"><li><a href="/connect"{{if eq .Nav "connect"}} aria-current="page"{{end}}>UpConnect</a></li></ul>
+    {{template "theme" .}}
+    <div class="me">
+      <span class="avatar">{{initials .User.Name}}</span>
+      <span class="truncate">{{.User.Name}}</span>
+      <form method="post" action="/logout"><button class="linklike">Sign out</button></form>
+    </div>
+    <p class="tagline">Built to <em>rise.</em></p>
+  </div>
+</nav>
+<div class="shell">
+  <div class="toolbar">
+    <form class="search" action="/tasks" method="get" role="search">
+      <input type="hidden" name="tab" value="all">
+      <input type="search" name="q" value="{{.Search}}" placeholder="Search tasks" aria-label="Search tasks">
+    </form>
+    <a class="btn btn-primary" href="/tasks/new" data-upadd title="Add a task (N or Ctrl/⌘+K)">UpAdd <kbd>N</kbd></a>
+  </div>
+  <main id="main">
+    {{template "flash" .}}
+    {{block "content" .}}{{end}}
+  </main>
+</div>
+<dialog class="dialog" id="upadd" aria-labelledby="upadd-title">
+  <form method="post" action="/tasks/quick">
+    <p class="kicker">UpAdd</p>
+    <h2 id="upadd-title">What's <em>up next?</em></h2>
+    <input type="text" id="upadd-text" name="text" required maxlength="500" autocomplete="off"
+      placeholder="Call the printer tomorrow p1 @name #project" aria-label="New task">
+    <div id="upadd-preview" aria-live="polite"></div>
+    <p class="hint">Type a date (tomorrow, next fri, 05/01), a priority (p1 to p4), @person or #project.</p>
+    <div class="row end">
+      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      <button class="btn btn-primary">Add task</button>
+    </div>
+  </form>
+</dialog>
+</body>
+{{else}}<body class="bare">
+<main id="main" class="bare-main">
+  <div class="bare-brand">{{template "brand"}}</div>
+  {{template "flash" .}}
+  {{block "content" .}}{{end}}
+  <div class="bare-foot">{{template "theme" .}}<p class="tagline">Built to <em>rise.</em></p></div>
+</main>
+</body>
+{{end}}</html>{{end}}
+
+{{define "brand"}}<a class="brand" href="/"><span class="logo-tile"><img src="{{asset "core/logo.svg"}}" alt="" width="22" height="26"></span><span>UpDesk</span></a>{{end}}
+
+{{define "flash"}}{{with .Flash}}<p class="flash flash-{{.Kind}}" role="{{if eq .Kind "error"}}alert{{else}}status{{end}}">{{.Message}}</p>{{end}}{{end}}
+
+{{define "theme"}}<form class="theme" method="post" action="/theme" aria-label="Theme">
+  <input type="hidden" name="next" value="{{.URL}}">
+  <button name="theme" value="" aria-pressed="{{if eq .Theme ""}}true{{else}}false{{end}}">Auto</button>
+  <button name="theme" value="light" aria-pressed="{{if eq .Theme "light"}}true{{else}}false{{end}}">Light</button>
+  <button name="theme" value="dark" aria-pressed="{{if eq .Theme "dark"}}true{{else}}false{{end}}">Dark</button>
+</form>{{end}}
+
+{{/* {{template "priority" .Priority}} shows nothing for 0. */}}
+{{define "priority"}}{{if priority .}}<span class="pill p{{.}}">{{priority .}}</span>{{end}}{{end}}
+{{define "status"}}<span class="pill st-{{.}}">{{status .}}</span>{{end}}
+{{/* {{template "avatar" .Name}} */}}
+{{define "avatar"}}<span class="avatar" title="{{.}}">{{initials .}}</span>{{end}}
+{{/* {{template "pager" .Data.Pager}} with a core.Pager. */}}
+{{define "pager"}}{{if or .Prev .Next}}<nav class="pager" aria-label="Pages">
+  {{if .Prev}}<a class="btn btn-sm" href="{{.Prev}}">Previous</a>{{end}}
+  <span class="muted mono">Page {{.Page}}</span>
+  {{if .Next}}<a class="btn btn-sm" href="{{.Next}}">Next</a>{{end}}
+</nav>{{end}}{{end}}

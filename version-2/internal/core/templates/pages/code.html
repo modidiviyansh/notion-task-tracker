@@ -1,0 +1,15 @@
+{{define "content"}}
+<section class="card auth">
+  <p class="kicker">Check your email</p>
+  <h1>Enter your <em>code.</em></h1>
+  <p class="muted">If <strong>{{.Data.Email}}</strong> is on the team, a 6-digit code is on its way. It works for 10 minutes. A new one can be sent once a minute.</p>
+  {{with .Data.Error}}<p class="flash flash-error" role="alert">{{.}}</p>{{end}}
+  <form method="post" action="/login/code" class="stack">
+    <label class="field">6-digit code
+      <input class="code-input" type="text" name="code" required autofocus inputmode="numeric" autocomplete="one-time-code" maxlength="12">
+    </label>
+    <button class="btn btn-primary btn-block">Sign in</button>
+  </form>
+  <p class="hint"><a href="/login?next={{.Data.Next}}">Use another address or ask for a new code</a></p>
+</section>
+{{end}}

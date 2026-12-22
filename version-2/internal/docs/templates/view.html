@@ -1,0 +1,58 @@
+{{define "head"}}{{template "docs-head" .}}{{end}}
+{{define "content"}}
+{{$d := .Data.Doc}}
+<header class="page-head">
+  <div>
+    <p class="kicker"><a href="/docs">UpDocs</a>{{range .Data.Ancestors}} / <a href="/docs/{{.ID}}">{{.Title}}</a>{{end}}</p>
+    <h1>{{$d.Title}}</h1>
+    <p class="hint">Saved by {{$d.UpdaterName}}, {{datetime $d.UpdatedAt}}. Started by {{$d.CreatorName}}.</p>
+  </div>
+  <div class="row">
+    {{if not $d.Archived}}<a class="btn btn-primary" href="/docs/{{$d.ID}}/edit">Edit</a>
+    <a class="btn" href="/docs/new?parent={{$d.ID}}">Add sub-page</a>{{end}}
+    <a class="btn btn-ghost" href="/docs/{{$d.ID}}/history">History</a>
+  </div>
+</header>
+
+{{if $d.Archived}}<p class="flash flash-error" role="status">This page is archived. Restore it to edit.</p>{{end}}
+
+<article class="card">
+  {{if $d.Body}}<div class="prose">{{.Data.HTML}}</div>{{else}}<p class="muted">This page is empty.</p>{{end}}
+</article>
+
+{{if .Data.Tasks}}<section class="card">
+  <h2 class="card-title">Tasks mentioned</h2>
+  <ul class="list">
+    {{range .Data.Tasks}}<li class="list-row">
+      <span class="key">{{.Key}}</span>
+      <a class="grow" href="/tasks/{{.ID}}">{{.Title}}</a>
+      {{template "status" .Status}}
+    </li>{{end}}
+  </ul>
+</section>{{end}}
+
+{{if or .Data.Children .Data.Pager.Prev}}<section class="card">
+  <h2 class="card-title">Sub-pages</h2>
+  <ul class="list">
+    {{range .Data.Children}}<li class="list-row">
+      <a class="grow truncate" href="/docs/{{.ID}}">{{.Title}}</a>
+      <span class="key">{{date .UpdatedAt}}</span>
+    </li>{{end}}
+  </ul>
+  {{template "pager" .Data.Pager}}
+</section>{{end}}
+
+<div class="row between">
+  <form method="post" action="/docs/{{$d.ID}}/archive">
+    <input type="hidden" name="archived" value="{{if $d.Archived}}0{{else}}1{{end}}">
+    <button class="btn btn-sm">{{if $d.Archived}}Restore page{{else}}Archive page{{end}}</button>
+  </form>
+  {{if .User.IsAdmin}}<details class="doc-delete">
+    <summary>Delete page</summary>
+    <form method="post" action="/docs/{{$d.ID}}/delete">
+      <p class="hint">The page and its history go for good. Sub-pages move up a level.</p>
+      <button class="btn btn-sm btn-danger" data-confirm="Delete this page and its history for good?">Delete for good</button>
+    </form>
+  </details>{{end}}
+</div>
+{{end}}

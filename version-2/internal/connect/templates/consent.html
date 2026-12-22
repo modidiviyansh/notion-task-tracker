@@ -1,0 +1,29 @@
+{{define "content"}}
+<section class="card auth">
+  <p class="kicker">UpConnect</p>
+  <h1>Connect <em>{{.Data.ClientName}}?</em></h1>
+  <p><strong>{{.Data.ClientName}}</strong> wants to work in UpDesk as <strong>{{.User.Name}}</strong> ({{.User.Email}}).</p>
+  <p>It will be able to:</p>
+  <ul>
+    <li>see open tasks (title, project, status), project names and team names</li>
+    <li>add tasks and subtasks in your name</li>
+  </ul>
+  {{if .User.IsAdmin}}<p><strong>You are an admin, so that covers every open task in UpDesk.</strong></p>{{end}}
+  <p class="muted">It cannot edit or delete anything. You can disconnect it at any time in UpConnect.</p>
+  <p class="hint">You will be sent back to <span class="mono">{{.Data.Host}}</span>.
+    {{if .Data.Local}}That is a program on this computer.{{end}}
+    Allow only if you just started this from {{.Data.ClientName}} yourself, not from a link someone sent you.</p>
+  <form method="post" action="/oauth/authorize" class="stack">
+    <input type="hidden" name="response_type" value="code">
+    <input type="hidden" name="client_id" value="{{.Data.ClientID}}">
+    <input type="hidden" name="redirect_uri" value="{{.Data.RedirectURI}}">
+    {{if .Data.State}}<input type="hidden" name="state" value="{{.Data.State}}">{{end}}
+    <input type="hidden" name="code_challenge" value="{{.Data.Challenge}}">
+    <input type="hidden" name="code_challenge_method" value="S256">
+    <input type="hidden" name="resource" value="{{.Data.Resource}}">
+    <input type="hidden" name="csrf" value="{{.Data.CSRF}}">
+    <button class="btn btn-primary btn-block" name="decision" value="allow">Allow</button>
+    <button class="btn btn-ghost btn-block" name="decision" value="deny">Cancel</button>
+  </form>
+</section>
+{{end}}

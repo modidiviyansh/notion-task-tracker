@@ -1,0 +1,74 @@
+{{define "head"}}{{template "tasks-assets"}}{{end}}
+
+{{define "content"}}
+{{with .Data}}
+<header class="page-head">
+  <div><p class="kicker">UpTasks</p><h1>{{.Info.Lead}} <em>{{.Info.Accent}}</em></h1></div>
+</header>
+
+<nav class="tabs" aria-label="Task views">
+  {{range .Tabs}}<a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}{{if .Key}} <kbd class="key-hint js-only">{{.Key}}</kbd>{{end}}</a>{{end}}
+  <a href="/board">UpBoard <kbd class="key-hint js-only">3</kbd></a>
+</nav>
+
+<form class="toolbar-row" method="get" action="/tasks">
+  <input type="hidden" name="tab" value="{{.Info.Tab}}">
+  {{if .Month}}<input type="hidden" name="month" value="{{.Month}}">{{end}}
+  {{if .Day}}<input type="hidden" name="day" value="{{.Day}}">{{end}}
+  {{if .Status}}<input type="hidden" name="status" value="{{.Status}}">{{end}}
+  {{if .PersonID}}<input type="hidden" name="person" value="{{.PersonID}}">{{end}}
+  <input type="search" name="q" value="{{.Search}}" placeholder="Search this view" aria-label="Search this view">
+  <select name="project" data-autosubmit aria-label="Project">
+    <option value="">All projects</option>
+    {{range .Projects}}<option value="{{.ID}}"{{if eq .ID $.Data.ProjectID}} selected{{end}}>{{.Name}}</option>{{end}}
+  </select>
+  <button class="btn btn-sm">Filter</button>
+  {{if .Status}}<a class="chip" href="{{.ClearStatus}}" title="Remove this filter">Status: {{status .Status}} &times;</a>{{end}}
+  {{if .PersonID}}<a class="chip" href="{{.ClearPerson}}" title="Remove this filter">Person{{with .PersonName}}: {{.}}{{end}} &times;</a>{{end}}
+</form>
+
+{{if .Calendar}}{{with .Calendar}}
+<div class="row between cal-bar">
+  <h2>{{.Label}} <span class="mono muted">{{.Total}} due</span></h2>
+  <div class="row">
+    <a class="btn btn-sm" href="{{.Prev}}" aria-label="Previous month">&larr;</a>
+    <a class="btn btn-sm" href="{{.ThisMonth}}">Today</a>
+    <a class="btn btn-sm" href="{{.Next}}" aria-label="Next month">&rarr;</a>
+  </div>
+</div>
+<div class="cal">
+  <div class="cal-head">Mon</div><div class="cal-head">Tue</div><div class="cal-head">Wed</div><div class="cal-head">Thu</div><div class="cal-head">Fri</div><div class="cal-head">Sat</div><div class="cal-head">Sun</div>
+  {{range .Days}}<div class="cal-day{{if .Outside}} is-outside{{end}}{{if .Today}} is-today{{end}}">
+    <a class="cal-num" href="{{.URL}}" aria-label="{{.Weekday}} {{.Num}} {{.Short}}, {{.Total}} due"><span class="cal-wd">{{.Weekday}} </span>{{.Num}}<span class="cal-wd"> {{.Short}}</span></a>
+    {{range .Items}}<a class="cal-item{{if .Done}} is-done{{end}}{{if .Late}} is-late{{end}}{{if .Urgent}} is-urgent{{end}}" href="/tasks/{{.ID}}" title="{{taskkey .ID}} {{.Title}}">{{.Title}}</a>{{end}}
+    {{if .More}}<a class="cal-more" href="{{.URL}}">+{{.More}} more</a>{{end}}
+  </div>{{end}}
+</div>
+{{if not .Total}}<p class="muted cal-empty">Nothing is due this month.</p>{{end}}
+{{end}}{{else}}
+{{if .Day}}<div class="row between cal-bar"><h2>Due {{weekday .Day}}</h2><a class="btn btn-sm" href="{{.MonthURL}}">Back to the month</a></div>{{end}}
+{{if .Tasks}}
+<ul class="trows">
+  {{range .Tasks}}<li class="trow{{if not .Open}} is-done{{end}}">
+    <span class="key">{{.Key}}</span>
+    <div class="trow-main">
+      <a class="trow-title" href="/tasks/{{.ID}}">{{.Title}}</a>
+      <span class="trow-sub">{{template "task-context" .}}</span>
+    </div>
+    <span class="c-pri">{{template "priority" .Priority}}</span>
+    <span class="c-status">{{template "status" .Status}}</span>
+    <span class="c-due">{{if eq $.Data.Info.Tab "shipped"}}<span class="mono">{{date .CompletedAt}}</span> {{if .Delivery}}<span class="pill {{deliveryclass .}}">{{.Delivery}}</span>{{end}}{{else}}{{template "task-due" .}}{{end}}</span>
+    <span class="c-who">{{template "task-who" .}}</span>
+  </li>{{end}}
+</ul>
+{{else}}
+<div class="empty card">
+  {{if gt .Pager.Page 1}}<p>Nothing more on this page.</p>
+  {{else if or .Search .ProjectID .Status .PersonID}}<p>Nothing matches. Try fewer words or clear a filter.</p>
+  {{else}}<p>{{.Info.Empty}}</p>{{end}}
+</div>
+{{end}}
+{{template "pager" .Pager}}
+{{end}}
+{{end}}
+{{end}}

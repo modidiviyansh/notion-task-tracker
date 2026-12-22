@@ -1,0 +1,45 @@
+{{define "head"}}{{template "docs-head" .}}{{end}}
+{{define "content"}}
+<header class="page-head">
+  <div><p class="kicker">UpDocs</p><h1>Write it <em>down.</em></h1></div>
+  <a class="btn btn-primary" href="/docs/new">New page</a>
+</header>
+
+<form class="toolbar-row" method="get" action="/docs" role="search">
+  <input class="doc-search" type="search" name="q" value="{{.Data.Query}}" maxlength="200" placeholder="Search pages" aria-label="Search pages">
+  {{if .Data.Archived}}<input type="hidden" name="archived" value="1">{{end}}
+  <button class="btn">Search</button>
+  <a class="chip" href="/docs"{{if not .Data.Archived}} aria-current="true"{{end}}>Pages</a>
+  <a class="chip" href="/docs?archived=1"{{if .Data.Archived}} aria-current="true"{{end}}>Archived</a>
+</form>
+
+<section class="card">
+{{if .Data.Searching}}
+  {{if .Data.Hits}}<ul class="list">
+    {{range .Data.Hits}}<li class="list-row doc-hit">
+      <a href="/docs/{{.ID}}">{{.Title}}</a>
+      <span class="key">{{date .UpdatedAt}}</span>
+      <p class="muted">{{.Snippet}}</p>
+    </li>{{end}}
+  </ul>{{else}}<div class="empty"><p>Nothing turned up. Try fewer or shorter words.</p></div>{{end}}
+{{else if .Data.Rows}}
+  {{with .Data.Trail}}<p class="hint">Continuing under {{.}}</p>{{end}}
+  <ul class="list">
+    {{range .Data.Rows}}<li class="list-row doc-row" style="--depth: {{.Level}}">
+      <a class="grow truncate" href="/docs/{{.ID}}">{{.Title}}</a>
+      <span class="key">{{date .UpdatedAt}}</span>
+    </li>{{end}}
+  </ul>
+{{else if .Data.Archived}}
+  <div class="empty"><p>Nothing archived.</p></div>
+{{else}}
+  <div class="empty">
+    <p>No pages yet. Start one up.</p>
+    <p class="row doc-starters"><a class="chip" href="/docs/new?template=meeting">Meeting note</a>
+      <a class="chip" href="/docs/new?template=how-to">How-to</a>
+      <a class="chip" href="/docs/new?template=spec">Spec</a></p>
+  </div>
+{{end}}
+{{template "pager" .Data.Pager}}
+</section>
+{{end}}

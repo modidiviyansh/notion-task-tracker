@@ -1,0 +1,56 @@
+{{define "content"}}
+<header class="page-head">
+  <div><p class="kicker">UpLeave</p><h1>Time <em>off.</em></h1></div>
+  {{if .User.IsAdmin}}<div class="row"><a class="btn" href="/leave/approvals">Approvals{{if .Data.Waiting}} <span class="pill pill-warn">{{.Data.Waiting}}</span>{{end}}</a></div>{{end}}
+</header>
+
+{{with .Data.Error}}<p class="flash flash-error" role="alert">{{.}}</p>{{end}}
+
+<div class="grid grid-2">
+<section class="card">
+  <h2 class="card-title">Ask for leave</h2>
+  <form method="post" action="/leave" class="stack">
+    <label class="field">Kind
+      <select name="kind" required><option value="casual">Casual</option><option value="sick"{{if eq .Data.Form.Kind "sick"}} selected{{end}}>Sick</option><option value="other"{{if eq .Data.Form.Kind "other"}} selected{{end}}>Other</option></select>
+    </label>
+    <div class="form-row">
+      <label class="field">From <input type="date" name="from" value="{{.Data.Form.From}}" required></label>
+      <label class="field">To <input type="date" name="to" value="{{.Data.Form.To}}"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="half_day" value="1"{{if .Data.Form.Half}} checked{{end}}> Half day (one day only)</label>
+    <label class="field">Reason <textarea name="reason" maxlength="500">{{"\n"}}{{.Data.Form.Reason}}</textarea></label>
+    <p class="hint">Only you and admins see the kind and reason. Leave "To" empty for one day.</p>
+    <div class="row end"><button class="btn btn-primary">Send request</button></div>
+  </form>
+</section>
+
+<section class="card">
+  <h2 class="card-title">Who is away</h2>
+  {{if .Data.Away}}<ul class="list">
+    {{range .Data.Away}}<li class="list-row">
+      <span class="person grow">{{template "avatar" .Name}} {{.Name}}</span>
+      <span class="mono">{{date .Start}}{{if ne .Start .End}} to {{date .End}}{{end}}{{if .Half}}, half day{{end}}</span>
+    </li>{{end}}
+  </ul>{{else}}<div class="empty"><p>Everyone is up and about.</p></div>{{end}}
+</section>
+</div>
+
+<section class="card">
+  <h2 class="card-title">My requests</h2>
+  {{if .Data.Mine}}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Dates</th><th>Kind</th><th>Reason</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+    {{range .Data.Mine}}<tr>
+      <td class="nowrap mono">{{date .Start}}{{if ne .Start .End}} to {{date .End}}{{end}}{{if .Half}}, half day{{end}}</td>
+      <td>{{kindLabel .Kind}}</td>
+      <td>{{.Reason}}{{if .Note}}<br><span class="muted">Admin: {{.Note}}</span>{{end}}</td>
+      <td><span class="pill{{if eq .Status "approved"}} pill-ok{{else if eq .Status "pending"}} pill-warn{{else if eq .Status "rejected"}} pill-bad{{end}}">{{leaveLabel .Status}}</span></td>
+      <td class="right">{{if eq .Status "pending"}}<form method="post" action="/leave/{{.ID}}/cancel"><button class="btn btn-sm btn-ghost" data-confirm="Cancel this request?">Cancel request</button></form>{{end}}</td>
+    </tr>{{end}}
+    </tbody>
+  </table></div>
+  {{template "pager" .Data.Pager}}
+  {{else}}<div class="empty"><p>No requests yet.</p></div>{{end}}
+</section>
+{{end}}

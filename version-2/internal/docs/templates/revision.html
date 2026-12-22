@@ -1,0 +1,22 @@
+{{define "head"}}{{template "docs-head" .}}{{end}}
+{{define "content"}}
+{{$d := .Data.Doc}}{{$r := .Data.Rev}}
+<header class="page-head">
+  <div>
+    <p class="kicker"><a href="/docs">UpDocs</a> / <a href="/docs/{{$d.ID}}">{{$d.Title}}</a> / <a href="/docs/{{$d.ID}}/history">History</a></p>
+    <h1>{{$r.Title}}</h1>
+    <p class="hint">An earlier version, saved by {{$r.Who}}, {{datetime $r.When}}.</p>
+  </div>
+  <form method="post" action="/docs/{{$d.ID}}/history/{{$r.ID}}/restore">
+    <input type="hidden" name="version" value="{{$d.Version}}">
+    <button class="btn btn-primary" data-confirm="Put this version back? The current text stays in History.">Restore this version</button>
+  </form>
+</header>
+<article class="card">
+  {{if $r.Body}}<div class="prose">{{.Data.HTML}}</div>{{else}}<p class="muted">This version was empty.</p>{{end}}
+</article>
+<details class="card">
+  <summary>Markdown source</summary>
+  <textarea readonly rows="12" aria-label="Markdown source">{{"\n"}}{{$r.Body}}</textarea>
+</details>
+{{end}}

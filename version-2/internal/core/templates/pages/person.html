@@ -1,0 +1,41 @@
+{{define "content"}}
+<header class="page-head">
+  <div><p class="kicker"><a href="/team">UpTeam</a></p><h1>{{.Data.Person.Name}}</h1></div>
+</header>
+{{with .Data}}
+{{with .Error}}<p class="flash flash-error" role="alert">{{.}}</p>{{end}}
+<section class="card narrow">
+  <form method="post" action="/team/people/{{.Person.ID}}" class="stack">
+    <label class="field">Name <input type="text" name="name" value="{{.Typed.Name}}" required maxlength="80"></label>
+    <label class="field">Email <input type="email" name="email" value="{{.Typed.Email}}" required maxlength="254"{{if or .Self .Listed}} readonly{{end}}></label>
+    <label class="field">Role
+      <select name="role">
+        {{if not (or .Self .Listed)}}<option value="member"{{if eq .Typed.Role "member"}} selected{{end}}>Member</option>{{end}}
+        <option value="admin"{{if eq .Typed.Role "admin"}} selected{{end}}>Admin</option>
+        {{if and (or .Self .Listed) (eq .Person.Role "member")}}<option value="member" selected>Member</option>{{end}}
+      </select>
+    </label>
+    {{if .Listed}}<p class="hint">This admin is set in the server configuration, so email and role are fixed here.</p>
+    {{else if .Self}}<p class="hint">Another admin has to change your own email or role.</p>
+    {{else}}<p class="hint">Changing the email signs this person out and disconnects their Claude.</p>{{end}}
+    <div class="row"><button class="btn btn-primary">Save</button></div>
+  </form>
+</section>
+{{if not (or .Self .Listed)}}
+<section class="card narrow">
+  {{if .Person.Active}}
+  <h2 class="card-title">Deactivate</h2>
+  <p class="muted">Signs them out, disconnects their Claude and stops new codes. Their work stays.</p>
+  <form method="post" action="/team/people/{{.Person.ID}}/deactivate">
+    <button class="btn btn-danger" data-confirm="Deactivate {{.Person.Name}}?">Deactivate</button>
+  </form>
+  {{else}}
+  <h2 class="card-title">Deactivated</h2>
+  <form method="post" action="/team/people/{{.Person.ID}}/activate">
+    <button class="btn">Reactivate</button>
+  </form>
+  {{end}}
+</section>
+{{end}}
+{{end}}
+{{end}}

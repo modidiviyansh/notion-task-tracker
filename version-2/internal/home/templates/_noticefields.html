@@ -1,0 +1,9 @@
+{{define "noticefields"}}
+<label class="field">Title <input type="text" name="title" value="{{.Title}}" required maxlength="200" autocomplete="off"></label>
+<label class="field">Message <textarea name="body" maxlength="10000" placeholder="Markdown works here.">
+{{.Body}}</textarea></label>
+<div class="form-row">
+  <label class="field notice-until">Show until (optional) <input type="date" name="expires_on" value="{{.Expires}}"></label>
+  <label class="check"><input type="checkbox" name="pinned" value="1"{{if .Pinned}} checked{{end}}> Pin to the top</label>
+</div>
+{{end}}

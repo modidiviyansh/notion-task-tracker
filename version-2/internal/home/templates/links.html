@@ -1,0 +1,47 @@
+{{define "head"}}<link rel="stylesheet" href="{{asset "home/home.css"}}">{{end}}
+{{define "content"}}
+{{$admin := .User.IsAdmin}}
+<header class="page-head">
+  <div><p class="kicker">UpLinks</p><h1>One click <em>up.</em></h1></div>
+</header>
+{{with .Data}}
+{{template "tiles" .Links}}
+{{if $admin}}
+<section class="card">
+  <h2 class="card-title">Add a link</h2>
+  {{if .Error}}<p class="flash flash-error" role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/links" class="form-row">
+    <label class="field">Name <input type="text" name="name" value="{{.Form.Name}}" required maxlength="60" autocomplete="off"></label>
+    <label class="field">Address <input type="url" name="url" value="{{.Form.URL}}" required maxlength="500" placeholder="https://example.com" autocomplete="off"></label>
+    <label class="field">Description (optional) <input type="text" name="description" value="{{.Form.Description}}" maxlength="120" autocomplete="off"></label>
+    <button class="btn btn-primary">Add link</button>
+  </form>
+</section>
+{{if .Links}}
+<section class="card">
+  <h2 class="card-title">Order and edit</h2>
+  <ul class="list">
+    {{range .Links}}<li class="list-row link-row">
+      {{if .Error}}<p class="flash flash-error" role="alert">{{.Error}}</p>{{end}}
+      <form method="post" action="/links/{{.ID}}" class="form-row grow">
+        <label class="field">Name <input type="text" name="name" value="{{.Typed.Name}}" required maxlength="60"{{if .Error}} autofocus{{end}}></label>
+        <label class="field">Address <input type="url" name="url" value="{{.Typed.URL}}" required maxlength="500"></label>
+        <label class="field">Description <input type="text" name="description" value="{{.Typed.Description}}" maxlength="120"></label>
+        <button class="btn btn-sm">Save</button>
+      </form>
+      <div class="row">
+        <form method="post" action="/links/{{.ID}}/move">
+          <button class="btn btn-sm" name="dir" value="up" aria-label="Move {{.Name}} up"{{if .First}} disabled{{end}}>↑</button>
+          <button class="btn btn-sm" name="dir" value="down" aria-label="Move {{.Name}} down"{{if .Last}} disabled{{end}}>↓</button>
+        </form>
+        <form method="post" action="/links/{{.ID}}/delete">
+          <button class="btn btn-sm btn-danger" data-confirm="Remove {{.Name}} from UpLinks?">Remove</button>
+        </form>
+      </div>
+    </li>{{end}}
+  </ul>
+</section>
+{{end}}
+{{end}}
+{{end}}
+{{end}}

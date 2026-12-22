@@ -1,0 +1,144 @@
+{{define "head"}}{{template "tasks-assets"}}{{end}}
+
+{{define "content"}}
+{{with .Data}}
+<header class="task-head">
+  <p class="kicker"><a href="/tasks" data-back>UpTasks</a> / {{.Task.Key}}</p>
+  <h1 class="sr-only">{{.Task.Title}}</h1>
+  <div class="row">
+    {{template "status" .Task.Status}}
+    {{template "priority" .Task.Priority}}
+    {{if .Task.Delivery}}<span class="pill {{deliveryclass .Task}}">{{.Task.Delivery}}</span>{{end}}
+    <span class="trow-sub">{{template "task-context" .Task}}</span>
+  </div>
+</header>
+
+{{if .Warning}}<p class="flash flash-error" role="alert">{{.Warning}}</p>{{end}}
+
+<div class="task-layout">
+<div class="task-main">
+  <form class="card stack" method="post" action="/tasks/{{.Task.ID}}" data-guard>
+    <input type="hidden" name="was_title" value="{{.Was.Title}}">
+    <input type="hidden" name="was_body" value="{{.Was.Body}}">
+    <input type="hidden" name="was_status" value="{{.Was.Status}}">
+    <input type="hidden" name="was_priority" value="{{.Was.Priority}}">
+    <input type="hidden" name="was_due" value="{{.Was.Due}}">
+    <input type="hidden" name="was_project" value="{{.Was.ProjectID}}">
+    <input type="hidden" name="was_assignees" value="{{.Was.Assignees}}">
+    <input class="title-input" type="text" name="title" value="{{.Form.Title}}" required maxlength="1000" autocomplete="off" aria-label="Title">
+    <div class="fields">
+      <label class="field">Status
+        <select name="status">{{range statuses}}<option value="{{.}}"{{if eq . $.Data.Form.Status}} selected{{end}}>{{status .}}</option>{{end}}</select>
+      </label>
+      <label class="field">Priority
+        <select name="priority"><option value="0">None</option>{{range priorities}}<option value="{{.}}"{{if eq . $.Data.Form.Priority}} selected{{end}}>{{priority .}}</option>{{end}}</select>
+      </label>
+      <label class="field">Due date <input type="date" name="due" value="{{.Form.Due}}"></label>
+      <label class="field">Project
+        <select name="project"><option value="0">No project</option>{{range .Projects}}<option value="{{.ID}}"{{if eq .ID $.Data.Form.ProjectID}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+      </label>
+    </div>
+    {{template "task-people" .People}}
+    {{if .Task.Body}}<div class="prose">{{markdown .Task.Body}}</div>{{end}}
+    <details class="editor"{{if .Editing}} open{{end}}>
+      <summary>Edit description</summary>
+      <textarea name="body" rows="14" aria-label="Description">
+{{.Form.Body}}</textarea>
+      <p class="hint">Markdown works. Write {{.Task.Key}} style keys to link tasks.</p>
+    </details>
+    <div class="row end"><button class="btn btn-primary">Save changes</button></div>
+  </form>
+
+  {{if not .Task.ParentID}}
+  <section class="card" id="subtasks">
+    <div class="row between"><h2 class="card-title">Subtasks</h2>{{if .Task.Subtasks}}<span class="mono muted">{{.Task.SubtasksDone}} of {{.Task.Subtasks}} done</span>{{end}}</div>
+    {{if .Task.Subtasks}}<div class="bar-track" role="progressbar" aria-label="Subtasks done" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{.Percent}}"><span class="bar-fill" style="width:{{.Percent}}%"></span></div>{{end}}
+    {{if .Subtasks}}<ul class="list">
+      {{range .Subtasks}}<li class="list-row sub{{if not .Open}} is-done{{end}}">
+        <form method="post" action="/tasks/{{.ID}}/status">
+          <input type="hidden" name="next" value="/tasks/{{.ParentID}}#subtasks">
+          <input type="hidden" name="status" value="{{if eq .Status "done"}}todo{{else}}done{{end}}">
+          <button class="tick{{if eq .Status "done"}} is-on{{end}}" aria-label="{{if eq .Status "done"}}Reopen{{else}}Mark done{{end}}: {{.Title}}" title="{{if eq .Status "done"}}Reopen{{else}}Mark done{{end}}"></button>
+        </form>
+        <span class="key">{{.Key}}</span>
+        <a class="grow trow-title" href="/tasks/{{.ID}}">{{.Title}}</a>
+        {{template "priority" .Priority}}
+        {{if ne .Status "todo"}}{{template "status" .Status}}{{end}}
+        <span>{{template "task-due" .}}</span>
+        {{template "task-who" .}}
+      </li>{{end}}
+    </ul>{{end}}
+    <form class="row add-sub" method="post" action="/tasks/{{.Task.ID}}/subtasks" data-guard>
+      <input class="grow" type="text" name="text" required maxlength="500" autocomplete="off" placeholder="Add a subtask: title, friday, p2, @name" aria-label="New subtask"{{if .AddSub}} autofocus{{end}}>
+      <button class="btn">Add</button>
+    </form>
+  </section>
+  {{end}}
+
+  <section class="card" id="comments">
+    <h2 class="card-title">Comments</h2>
+    {{if .Older}}<p><a href="{{.Older}}">Older comments</a></p>{{end}}
+    {{range .Comments}}<article class="comment">
+      {{template "avatar" .Author}}
+      <div class="grow">
+        <p class="comment-meta"><strong>{{.Author}}</strong> <span class="mono muted">{{datetime .CreatedAt}}</span></p>
+        <div class="prose">{{markdown .Body}}</div>
+      </div>
+    </article>{{else}}<p class="muted">No comments yet.</p>{{end}}
+    {{if .Newer}}<p><a href="{{.Newer}}">Newer comments</a></p>{{end}}
+    <form class="stack" method="post" action="/tasks/{{.Task.ID}}/comments" data-guard>
+      <textarea class="comment-box" name="body" required maxlength="10000" rows="3" placeholder="What's the update?" aria-label="New comment"></textarea>
+      <div class="row end"><button class="btn">Comment</button></div>
+    </form>
+  </section>
+</div>
+
+<aside class="task-side">
+  <section class="card" id="hours">
+    <div class="row between"><h2 class="card-title">{{if $.User.IsAdmin}}Hours{{else}}Your hours{{end}}</h2><span class="mono">{{duration .Task.Minutes}}</span></div>
+    <form class="log-time" method="post" action="/hours" data-guard>
+      <input type="hidden" name="task_id" value="{{.Task.ID}}">
+      <input type="hidden" name="next" value="/tasks/{{.Task.ID}}#hours">
+      <label class="field">Day <input type="date" name="day" value="{{today}}" max="{{today}}" required></label>
+      <label class="field">Hours <input type="text" name="hours" inputmode="decimal" required maxlength="6" placeholder="1.5" autocomplete="off"></label>
+      <label class="field wide">Note <input type="text" name="note" maxlength="500" autocomplete="off"></label>
+      <button class="btn btn-sm">Log time</button>
+    </form>
+    {{if .Hours}}<ul class="list">
+      {{range .Hours}}<li class="list-row">
+        <span class="mono">{{date .Day}}</span>
+        <span class="grow">{{if $.User.IsAdmin}}<strong>{{.Person}}</strong> {{end}}{{if ne .TaskID $.Data.Task.ID}}<span class="key">{{taskkey .TaskID}}</span> {{end}}<span class="muted">{{.Note}}</span></span>
+        <span class="mono">{{duration .Minutes}}</span>
+      </li>{{end}}
+    </ul>{{if .MoreHours}}<p class="hint">Showing the latest entries. See UpHours for the rest.</p>{{end}}{{end}}
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">GitHub</h2>
+    {{if .Links}}<ul class="list">
+      {{range .Links}}<li class="list-row">
+        <span class="pill">{{if eq .Kind "pr"}}PR{{else}}Commit{{end}}</span>
+        <a class="grow" href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{if .Title}}{{.Title}}{{else}}{{.URL}}{{end}}</a>
+      </li>{{end}}
+    </ul>{{else}}<p class="muted">Mention {{.Task.Key}} in a commit or pull request and it shows up here.</p>{{end}}
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Documents</h2>
+    {{if .Docs}}<ul class="list">
+      {{range .Docs}}<li class="list-row"><a href="/docs/{{.ID}}">{{.Title}}</a></li>{{end}}
+    </ul>{{else}}<p class="muted">Write {{.Task.Key}} in an UpDocs page to link it.</p>{{end}}
+  </section>
+
+  <section class="meta">
+    <p>Added by {{.Task.CreatorName}}{{if eq .Task.Source "claude"}} through Claude{{else if eq .Task.Source "import"}} (imported){{end}}, {{datetime .Task.CreatedAt}}</p>
+    <p>Last changed by {{.Task.UpdaterName}}, {{datetime .Task.UpdatedAt}}</p>
+    {{if .Task.CompletedAt}}<p>Finished {{datetime .Task.CompletedAt}}</p>{{end}}
+    {{if $.User.IsAdmin}}<form method="post" action="/tasks/{{.Task.ID}}/delete" data-confirm="Delete {{.Task.Key}} with its subtasks and comments? This cannot be undone.">
+      <button class="btn btn-sm btn-danger">Delete task</button>
+    </form>{{end}}
+  </section>
+</aside>
+</div>
+{{end}}
+{{end}}

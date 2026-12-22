@@ -1,0 +1,60 @@
+{{define "content"}}
+<header class="page-head">
+  <div><p class="kicker">UpTeam</p><h1>Your <em>team.</em></h1></div>
+  <div class="row">
+    <a class="btn" href="/team/import">Import CSV</a>
+    <a class="btn" href="/team/export">Export CSV</a>
+  </div>
+</header>
+{{with .Data.Error}}<p class="flash flash-error" role="alert">{{.}}</p>{{end}}
+
+<section class="card">
+  <h2 class="card-title">Add a person</h2>
+  <form method="post" action="/team/people" class="form-row">
+    <label class="field">Name <input type="text" name="name" value="{{.Data.Add.Name}}" required maxlength="80" autocomplete="off"></label>
+    <label class="field">Email <input type="email" name="email" value="{{.Data.Add.Email}}" required maxlength="254" autocomplete="off" placeholder="name@example.com"></label>
+    <label class="field">Role
+      <select name="role"><option value="member">Member</option><option value="admin"{{if eq .Data.Add.Role "admin"}} selected{{end}}>Admin</option></select>
+    </label>
+    <button class="btn btn-primary">Add</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2 class="card-title">People</h2>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+    {{range .Data.People}}<tr{{if not .Active}} class="muted"{{end}}>
+      <td><span class="person">{{template "avatar" .Name}} {{.Name}}</span></td>
+      <td>{{.Email}}</td>
+      <td>{{if .IsAdmin}}<span class="pill pill-info">Admin</span>{{else}}<span class="pill">Member</span>{{end}}</td>
+      <td>{{if .Active}}<span class="pill pill-ok">Active</span>{{else}}<span class="pill">Deactivated</span>{{end}}</td>
+      <td class="right"><a class="btn btn-sm" href="/team/people/{{.ID}}">Edit</a></td>
+    </tr>{{end}}
+    </tbody>
+  </table></div>
+  {{template "pager" .Data.Pager}}
+</section>
+
+<section class="card">
+  <h2 class="card-title">Projects</h2>
+  <form method="post" action="/team/projects" class="form-row">
+    <label class="field">New project <input type="text" name="name" value="{{.Data.NewProject}}" required maxlength="80" autocomplete="off"></label>
+    <button class="btn btn-primary">Add project</button>
+  </form>
+  {{if .Data.Projects}}<ul class="list">
+    {{range .Data.Projects}}<li class="list-row">
+      <form method="post" action="/team/projects/{{.ID}}" class="row grow">
+        <input class="grow" type="text" name="name" value="{{.Name}}" required maxlength="80" aria-label="Project name">
+        <span class="key">#{{.Slug}}</span>
+        <button class="btn btn-sm">Rename</button>
+      </form>
+      <form method="post" action="/team/projects/{{.ID}}/archive">
+        <input type="hidden" name="archived" value="{{if .Archived}}0{{else}}1{{end}}">
+        {{if .Archived}}<span class="pill">Archived</span> <button class="btn btn-sm">Restore</button>{{else}}<button class="btn btn-sm btn-ghost">Archive</button>{{end}}
+      </form>
+    </li>{{end}}
+  </ul>{{else}}<div class="empty"><p>No projects yet. Add the first one to line things up.</p></div>{{end}}
+</section>
+{{end}}

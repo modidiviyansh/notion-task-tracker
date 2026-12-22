@@ -1,0 +1,88 @@
+{{define "head"}}<link rel="stylesheet" href="{{asset "home/home.css"}}">{{end}}
+{{define "content"}}
+{{$admin := .User.IsAdmin}}
+{{with .Data}}
+<header class="hero">
+  <p class="kicker">{{.Date}}</p>
+  <h1>{{.Greeting}}, <em>{{.FirstName}}.</em></h1>
+  <p class="hero-line">{{if eq .TaskCount 0}}Nothing urgent, nothing due. All caught up.{{else if eq .TaskCount 1}}One thing is up next.{{else}}{{.TaskCount}} things are up next.{{end}}</p>
+</header>
+
+{{if .Notices}}
+<section class="notices" aria-label="Notices">
+  {{range .Notices}}<article class="card notice{{if .Pinned}} is-pinned{{end}}">
+    <p class="kicker">{{if .Pinned}}Pinned{{else}}Notice{{end}} · {{date .CreatedAt}}</p>
+    <h2>{{.Title}}</h2>
+    {{if .Body}}<div class="prose">{{markdown .Body}}</div>{{end}}
+  </article>{{end}}
+  {{if .MoreNotices}}<p class="more"><a href="/notices">All notices</a></p>{{end}}
+</section>
+{{end}}
+
+<div class="next-grid">
+  <section class="card" aria-labelledby="due-title">
+    <div class="row between">
+      <p class="kicker" id="due-title">Urgent and due</p>
+      <a href="/tasks?tab=mine">My work</a>
+    </div>
+    {{if .Tasks}}
+    <ul class="list">
+      {{range .Tasks}}<li class="list-row due">
+        <form method="post" action="/next/tasks/{{.ID}}/done">
+          <button class="btn btn-sm done" aria-label="Mark {{taskkey .ID}} done">Done</button>
+        </form>
+        <div class="grow">
+          <a class="due-title" href="/tasks/{{.ID}}">{{.Title}}</a>
+          <p class="due-meta"><span class="key">{{taskkey .ID}}</span>{{if .Project}}<span class="muted">{{.Project}}</span>{{end}}{{if .When}}<span class="mono{{if .Overdue}} is-late{{else}} muted{{end}}">{{.When}}</span>{{end}}</p>
+        </div>
+        {{template "priority" .Priority}}
+      </li>{{end}}
+    </ul>
+    {{if gt .TaskCount (len .Tasks)}}<p class="more"><a href="/tasks?tab=mine">{{sub .TaskCount (len .Tasks)}} more in My work</a></p>{{end}}
+    {{else}}
+    <div class="empty"><p class="big">All caught <em>up.</em></p><p>Pick the next thing from <a href="/tasks?tab=focus">Focus</a>.</p></div>
+    {{end}}
+  </section>
+
+  <div class="next-side">
+    <section class="card" aria-labelledby="hours-title">
+      <div class="row between">
+        <p class="kicker" id="hours-title">This week</p>
+        {{if eq .Submission "submitted"}}<span class="pill pill-warn">Submitted</span>{{else if eq .Submission "approved"}}<span class="pill pill-ok">Approved</span>{{else if eq .Submission "rejected"}}<span class="pill pill-bad">Sent back</span>{{end}}
+      </div>
+      <p class="hours-total">{{duration .Minutes}}</p>
+      <ol class="week">
+        {{range .Week}}<li{{if .Today}} class="is-today"{{end}} title="{{.Label}}: {{duration .Minutes}}">
+          <span class="week-track"><span class="week-fill" style="height:{{.Height}}%"></span></span>
+          <span class="week-day">{{.Label}}</span><span class="sr-only">{{duration .Minutes}}</span>
+        </li>{{end}}
+      </ol>
+      <p class="more"><a href="/hours">Log hours</a></p>
+    </section>
+
+    <section class="card" aria-labelledby="away-title">
+      <p class="kicker" id="away-title">Who is away</p>
+      {{if .Away}}
+      <ul class="list">
+        {{range .Away}}<li class="list-row">
+          {{template "avatar" .Name}}
+          <span class="grow truncate away-name">{{.Name}}</span>
+          {{if .Today}}<span class="pill pill-warn">Away today</span>{{end}}
+          <span class="mono muted">{{if eq .Start .End}}{{date .Start}}{{else}}{{date .Start}} to {{date .End}}{{end}}{{if .Half}}, half day{{end}}</span>
+        </li>{{end}}
+      </ul>
+      {{else}}<p class="muted">Everyone's in this week.</p>{{end}}
+      <p class="more"><a href="/leave">UpLeave</a></p>
+    </section>
+  </div>
+</div>
+
+<section class="launch" aria-labelledby="apps-title">
+  <div class="row between">
+    <p class="kicker" id="apps-title">Our apps</p>
+    <a href="/links">{{if $admin}}Manage links{{else}}UpLinks{{end}}</a>
+  </div>
+  {{template "tiles" .Links}}
+</section>
+{{end}}
+{{end}}

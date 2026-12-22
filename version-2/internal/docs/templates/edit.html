@@ -1,0 +1,72 @@
+{{define "head"}}{{template "docs-head" .}}{{end}}
+{{define "content"}}
+{{$e := .Data.Edit}}
+<header class="page-head">
+  <div>
+    <p class="kicker"><a href="/docs">UpDocs</a></p>
+    <h1>{{if .Data.ID}}Edit <em>page.</em>{{else}}New <em>page.</em>{{end}}</h1>
+  </div>
+  {{if .Data.Starters}}<div class="row" aria-label="Start from">
+    {{$current := .Data.Starter}}{{$parent := $e.Parent}}
+    {{range .Data.Starters}}<a class="chip" href="/docs/new?template={{.Key}}{{if $parent}}&amp;parent={{$parent}}{{end}}"{{if eq .Key $current}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}
+  </div>{{end}}
+</header>
+
+{{with .Data.Problem}}<p class="flash flash-error" role="alert">{{.}}</p>{{end}}
+
+{{with .Data.Conflict}}<section class="card doc-conflict" role="alert">
+  <h2 class="card-title">{{.Who}} saved this page first</h2>
+  <p>They saved at {{datetime .When}}, after you started. Your text is below, untouched and <strong>not saved yet</strong>.
+    Copy across anything of theirs you want to keep, then tick the box by Save.</p>
+  <details>
+    <summary>See their version</summary>
+    <p><strong>{{.Title}}</strong></p>
+    <textarea readonly rows="12" aria-label="Their version">{{"\n"}}{{.Body}}</textarea>
+  </details>
+</section>{{end}}
+
+<form class="stack doc-editor" method="post" action="{{if .Data.ID}}/docs/{{.Data.ID}}{{else}}/docs{{end}}" enctype="multipart/form-data"{{if .Data.Unsaved}} data-unsaved{{end}}>
+  <input type="hidden" name="version" value="{{$e.Version}}">
+  <input type="hidden" name="parent_was" value="{{$e.ParentWas}}">
+
+  <label class="field">Title
+    <input type="text" name="title" value="{{$e.Title}}" required maxlength="200" autocomplete="off">
+  </label>
+  <label class="field">Inside
+    <select name="parent">
+      <option value="0">Top level</option>
+      {{range .Data.Parents}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select>
+  </label>
+
+  <div class="row doc-tools js-only" role="toolbar" aria-label="Formatting">
+    <button type="button" class="btn btn-sm" data-md="bold" title="Bold (Ctrl/⌘+B)"><strong>B</strong></button>
+    <button type="button" class="btn btn-sm" data-md="italic" title="Italic (Ctrl/⌘+I)"><em>I</em></button>
+    <button type="button" class="btn btn-sm" data-md="heading">Heading</button>
+    <button type="button" class="btn btn-sm" data-md="list">List</button>
+    <button type="button" class="btn btn-sm" data-md="check">Checklist</button>
+    <button type="button" class="btn btn-sm" data-md="quote">Quote</button>
+    <button type="button" class="btn btn-sm" data-md="code">Code</button>
+    <button type="button" class="btn btn-sm" data-md="link">Link</button>
+  </div>
+
+  <div class="doc-panes">
+    <label class="field">Text (Markdown)
+      <textarea name="body" id="doc-body" rows="20" maxlength="100000">{{"\n"}}{{$e.Body}}</textarea>
+    </label>
+    <section class="card doc-preview" id="doc-preview" aria-live="polite"{{if not .Data.Previewed}} hidden{{end}}>
+      <p class="kicker">Preview</p>
+      <div id="doc-preview-body">{{if .Data.Previewed}}{{template "docs-preview" .Data.Preview}}{{end}}</div>
+    </section>
+  </div>
+  <p class="hint">Mention a task by its key (UP and its number) to link the two.</p>
+
+  {{with .Data.Conflict}}<label class="check"><input type="checkbox" name="over" value="{{.Version}}">
+    Replace their version with mine (theirs stays in History)</label>{{end}}
+  <div class="row">
+    <button class="btn btn-primary">Save</button>
+    <button class="btn" name="preview" value="1" formnovalidate data-preview>Preview</button>
+    <a class="btn btn-ghost" href="{{if .Data.ID}}/docs/{{.Data.ID}}{{else}}/docs{{end}}">Cancel</a>
+  </div>
+</form>
+{{end}}

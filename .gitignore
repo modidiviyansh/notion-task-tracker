@@ -16,3 +16,7 @@ notion_backups/
 version-2/data/
 claude-app-plugin/
 .claude/
+
+# UpDesk local database and binaries
+version-2/.local/
+version-2/bin/

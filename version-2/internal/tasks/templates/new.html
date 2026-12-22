@@ -1,0 +1,39 @@
+{{define "head"}}{{template "tasks-assets"}}{{end}}
+
+{{define "content"}}
+{{with .Data}}
+<header class="page-head">
+  <div>
+    <p class="kicker">UpAdd</p>
+    <h1>{{if .Parent}}New <em>subtask.</em>{{else}}New <em>task.</em>{{end}}</h1>
+    {{with .Parent}}<p class="muted">Under <a href="/tasks/{{.ID}}">{{.Key}} {{.Title}}</a></p>{{end}}
+  </div>
+</header>
+
+{{if .Problems}}<div class="flash flash-error" role="alert">{{range .Problems}}<div>{{.}}</div>{{end}}<div>Nothing is saved yet. Fix it below.</div></div>{{end}}
+
+<form class="card stack task-new" method="post" action="/tasks" data-guard>
+  {{if .Parent}}<input type="hidden" name="parent" value="{{.Parent.ID}}">{{end}}
+  <label class="field">Title <input type="text" name="title" value="{{.Form.Title}}" required maxlength="1000" autocomplete="off" autofocus></label>
+  <div class="fields">
+    <label class="field">Status
+      <select name="status">{{range statuses}}<option value="{{.}}"{{if eq . $.Data.Form.Status}} selected{{end}}>{{status .}}</option>{{end}}</select>
+    </label>
+    <label class="field">Priority
+      <select name="priority"><option value="0">None</option>{{range priorities}}<option value="{{.}}"{{if eq . $.Data.Form.Priority}} selected{{end}}>{{priority .}}</option>{{end}}</select>
+    </label>
+    <label class="field">Due date <input type="date" name="due" value="{{.Form.Due}}"></label>
+    <label class="field">Project
+      <select name="project"><option value="0">{{if .Parent}}Same as the parent{{else}}No project{{end}}</option>{{range .Projects}}<option value="{{.ID}}"{{if eq .ID $.Data.Form.ProjectID}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+    </label>
+  </div>
+  {{template "task-people" .People}}
+  <label class="field">Description <textarea name="body" rows="10">
+{{.Form.Body}}</textarea></label>
+  <div class="row end">
+    <a class="btn btn-ghost" href="{{if .Parent}}/tasks/{{.Parent.ID}}{{else}}/tasks{{end}}" data-back>Cancel</a>
+    <button class="btn btn-primary">Add task</button>
+  </div>
+</form>
+{{end}}
+{{end}}

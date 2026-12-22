@@ -1,0 +1,7 @@
+{{define "bars"}}{{$max := .Max}}{{$hours := .Hours}}<div class="bars">
+  {{range .Rows}}<div class="bar-row{{if .Tone}} tone-{{.Tone}}{{end}}" title="{{.Label}}: {{if $hours}}{{duration .Value}}{{else}}{{.Value}}{{end}}">
+    {{if .Task}}<a class="bar-label truncate" href="/tasks/{{.Task}}">{{.Label}}</a>{{else}}<span class="bar-label truncate">{{.Label}}</span>{{end}}
+    <span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:{{pct .Value $max}}%"></span></span>
+    <span class="bar-value">{{if $hours}}{{duration .Value}}{{else}}{{.Value}}{{end}}</span>
+  </div>{{end}}
+</div>{{end}}

@@ -1,0 +1,16 @@
+{{define "content"}}
+<section class="card">
+  <p class="kicker">Signed out</p>
+  <h1>Hold that <em>thought.</em></h1>
+  <p>Your session ended. <strong>Nothing was saved.</strong></p>
+  <p><a class="btn btn-primary" href="/login" target="_blank" rel="noopener">Sign in (opens a new tab)</a></p>
+  <p>Then come back to this tab and press Send again.</p>
+  <form method="post" action="{{.Data.Action}}"{{if .Data.Multipart}} enctype="multipart/form-data"{{end}} class="stack">
+    {{range .Data.Fields}}{{if .Long}}<label class="field">{{.Name}}
+      <textarea name="{{.Name}}" rows="5">
+{{.Value}}</textarea>
+    </label>{{else}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+    {{end}}<div class="row"><button class="btn">Send again</button></div>
+  </form>
+</section>
+{{end}}

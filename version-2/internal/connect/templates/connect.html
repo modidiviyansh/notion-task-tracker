@@ -1,0 +1,51 @@
+{{define "head"}}<script src="{{asset "connect/connect.js"}}" defer></script>{{end}}
+
+{{define "content"}}
+<header class="page-head">
+  <div><p class="kicker">UpConnect</p><h1>Plug in <em>Claude.</em></h1></div>
+</header>
+<p class="muted">Connect your own Claude, then ask it what is up, or to add work. Tasks it adds carry your name.</p>
+
+<div class="grid grid-2">
+  <section class="card">
+    <h2 class="card-title">Claude on the web, desktop and phone</h2>
+    <p><a class="btn btn-primary" href="{{.Data.Install}}" target="_blank" rel="noopener noreferrer">Add UpDesk to Claude</a></p>
+    <label class="field">Or add a custom connector with this URL
+      <input class="mono" type="text" id="connector-url" value="{{.Data.URL}}" readonly>
+    </label>
+    <p><button type="button" class="btn btn-sm js-only" data-copy="connector-url">Copy URL</button></p>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Claude Code</h2>
+    <label class="field">Run this once in your terminal
+      <input class="mono" type="text" id="connector-command" value="{{.Data.Command}}" readonly>
+    </label>
+    <p><button type="button" class="btn btn-sm js-only" data-copy="connector-command">Copy command</button></p>
+    <p class="hint">Then type /mcp in Claude Code, pick updesk and sign in.</p>
+  </section>
+</div>
+
+<section class="card">
+  <h2 class="card-title">Connected apps</h2>
+  {{if .Data.Apps}}<ul class="list">
+    {{range .Data.Apps}}<li class="list-row">
+      <div class="grow">
+        <strong>{{.Name}}</strong>
+        <div class="muted mono">Connected {{date .Since}} · {{if .LastUsed}}last used {{datetime .LastUsed}}{{else}}not used yet{{end}}</div>
+      </div>
+      <form method="post" action="/connect/{{.ID}}/disconnect">
+        <button class="btn btn-sm btn-danger" data-confirm="Disconnect {{.Name}}?">Disconnect</button>
+      </form>
+    </li>{{end}}
+  </ul>
+  {{template "pager" .Data.Pager}}
+  {{else}}<div class="empty"><p>Nothing hooked up yet.</p></div>{{end}}
+</section>
+
+<section class="card">
+  <h2 class="card-title">What Claude can do</h2>
+  <p>See the open tasks you can see (key, title, project and status), the project list and your team's names. Add tasks and subtasks as you.</p>
+  <p class="muted">It cannot edit or delete anything, and it does not read descriptions, comments, hours or leave.</p>
+</section>
+{{end}}

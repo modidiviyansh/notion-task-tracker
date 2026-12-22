@@ -1,0 +1,7 @@
+{{define "tiles"}}{{if .}}<div class="tiles">
+  {{range .}}<a class="tile" href="{{.URL}}" target="_blank" rel="noopener noreferrer">
+    <span class="tile-mark" aria-hidden="true">{{initials .Name}}</span>
+    <span class="tile-text"><span class="tile-name truncate">{{.Name}}</span><span class="tile-sub truncate">{{if .Description}}{{.Description}}{{else}}{{.Host}}{{end}}</span></span>
+    <span class="tile-go" aria-hidden="true">↗</span>
+  </a>{{end}}
+</div>{{else}}<div class="card empty"><p>No links yet.</p></div>{{end}}{{end}}

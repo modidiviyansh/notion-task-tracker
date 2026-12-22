@@ -21,6 +21,10 @@ concurrency:
   group: "pages"
   cancel-in-progress: false
 
+defaults:
+  run:
+    working-directory: version-1
+
 jobs:
   deploy:
     environment:
@@ -53,7 +57,7 @@ jobs:
       - name: Upload Artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: 'docs/'
+          path: 'version-1/docs/'
 
       - name: Deploy to GitHub Pages
         id: deployment

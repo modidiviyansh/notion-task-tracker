@@ -510,16 +510,10 @@ def update_analytics_page(client: NotionClient, data: Dict[str, Any], tables: Li
 
 
 def main():
-    client = NotionClient()
-    print("Computing live analytics from master database...")
-    data = compute_live_analytics(client)
-    print(f"Loaded {data['total_tasks']} tasks. Building filtered tables...")
-    tables = build_filtered_tables(data)
+    # The Notion Analytics page is made of live linked views of the Tasks board.
+    # Rewriting it from code would replace them with a static snapshot.
+    print("Analytics in Notion is live; nothing to sync.")
 
-    print("Step 1: Refreshing Analytics Sub-Page...")
-    update_analytics_page(client, data, tables)
-
-    print("All tasks completed successfully!")
 
 if __name__ == "__main__":
     main()

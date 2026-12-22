@@ -8,6 +8,11 @@ dist/
 build/
 
 # Task data is exported at deploy time and published encrypted only
-docs/data.json
-docs/data.enc.json
+**/docs/data.json
+**/docs/data.enc.json
 notion_backups/
+
+# Private: task export and Claude plugin with team Notion IDs (this repo is public)
+version-2/data/
+claude-app-plugin/
+.claude/

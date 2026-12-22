@@ -3,7 +3,7 @@
  * 100% Free • Zero Google Cloud Billing Required • Native Google Workspace
  *
  * Supports TWO interfaces:
- * 1. Web App Form (doGet): Live interactive browser form accessible by anyone on your team.
+ * 1. Dashboard API (doPost): task creation for listed team emails.
  * 2. Google Chat App (onMessage / onCardClick): Interactive Card v2 in Google Chat Spaces.
  */
 
@@ -13,126 +13,28 @@ const NOTION_DATABASE_ID = "3fff1bcff9b881be9e4fd3df8f014a52";
 
 const GoogleAccountId = "diviyanshmodi@gcmconventschool.in"
 // ============================================================================
-// 1. WEB APP INTAKE FORM (doGet)
+// 1. ACCESS CONTROL
 // ============================================================================
-
-/**
- * Web App Entry Point: Serves the interactive intake form in the browser
- */
-function doGet(e) {
-  const html = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>WASP Task Intake</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0B0F17; color: #F8FAFC; padding: 1.5rem; display: flex; justify-content: center; margin: 0; min-height: 100vh; box-sizing: border-box; }
-    .card { background: #131B2E; border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 1.75rem; width: 100%; max-width: 480px; box-shadow: 0 20px 40px rgba(0,0,0,0.5); }
-    h2 { font-size: 1.3rem; margin-top: 0; margin-bottom: 0.5rem; color: #60A5FA; display: flex; align-items: center; gap: 0.5rem; }
-    p.subtitle { color: #94A3B8; font-size: 0.85rem; margin-bottom: 1.5rem; }
-    label { display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 0.35rem; color: #94A3B8; }
-    input, select, textarea { width: 100%; box-sizing: border-box; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 0.65rem; color: #FFF; font-size: 0.9rem; margin-bottom: 1rem; }
-    input:focus, select:focus, textarea:focus { outline: none; border-color: #3B82F6; }
-    button { width: 100%; background: #2563EB; border: none; border-radius: 6px; padding: 0.75rem; color: #FFF; font-weight: 700; cursor: pointer; font-size: 0.95rem; transition: background 0.2s; }
-    button:hover { background: #1D4ED8; }
-    .success { display: none; background: rgba(16,185,129,0.15); border: 1px solid #10B981; padding: 1rem; border-radius: 8px; margin-top: 1rem; color: #34D399; font-size: 0.9rem; line-height: 1.5; }
-    .footer { margin-top: 1.25rem; text-align: center; font-size: 0.75rem; color: #64748B; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h2>📝 Raise Deliverable in Notion</h2>
-    <p class="subtitle">WASP Engine • Master Database Intake</p>
-    <form id="f" onsubmit="submitForm(event)">
-      <label>Deliverable Title *</label>
-      <input type="text" id="title" placeholder="e.g. Implement webhook authentication" required>
-
-      <label>Priority Tier</label>
-      <select id="priority">
-        <option value="P1 - Urgent">🔴 P1 - Urgent (24h SLA)</option>
-        <option value="P2 - High" selected>🟠 P2 - High (48h SLA)</option>
-        <option value="P3 - Medium">🟡 P3 - Medium (Sprint SLA)</option>
-        <option value="P4 - Low">🔵 P4 - Low (Backlog SLA)</option>
-      </select>
-
-      <label>Complexity Sizing</label>
-      <select id="complexity">
-        <option value="⭐ 1 - Trivial">⭐ 1 - Trivial (<1h)</option>
-        <option value="⭐⭐ 2 - Simple">⭐⭐ 2 - Simple (1-4h)</option>
-        <option value="⭐⭐⭐ 3 - Moderate" selected>⭐⭐⭐ 3 - Moderate (1-2d)</option>
-        <option value="⭐⭐⭐⭐ 4 - Complex">⭐⭐⭐⭐ 4 - Complex (3-5d)</option>
-        <option value="⭐⭐⭐⭐⭐ 5 - Epic">⭐⭐⭐⭐⭐ 5 - Epic (>1w)</option>
-      </select>
-
-      <label>Category</label>
-      <select id="category">
-        <option value="🛠️ Engineering & Tech" selected>🛠️ Engineering & Tech</option>
-        <option value="🚀 Product & Feature">🚀 Product & Feature</option>
-        <option value="🎨 UI / UX Design">🎨 UI / UX Design</option>
-        <option value="📈 Growth & Marketing">📈 Growth & Marketing</option>
-        <option value="⚙️ Operations & Chores">⚙️ Operations & Chores</option>
-        <option value="💡 Research & Strategy">💡 Research & Strategy</option>
-      </select>
-
-      <label>Target Due Date</label>
-      <input type="date" id="due">
-
-      <label>Task Details / Acceptance Criteria</label>
-      <textarea id="notes" rows="2" placeholder="Task details or definition of done..."></textarea>
-
-      <button type="submit" id="sbtn">Submit to Notion Database</button>
-    </form>
-    <div id="suc" class="success"></div>
-    <div class="footer">WASP Engine • Connected to Master Database 3fff1bcf</div>
-  </div>
-
-  <script>
-    // Pre-fill default due date to 2 days ahead
-    var d = new Date();
-    d.setDate(d.getDate() + 2);
-    document.getElementById('due').value = d.toISOString().split('T')[0];
-
-    function submitForm(e) {
-      e.preventDefault();
-      var btn = document.getElementById('sbtn');
-      btn.disabled = true;
-      btn.textContent = 'Saving to Notion...';
-      google.script.run
-        .withSuccessHandler(function(res) {
-          document.getElementById('f').reset();
-          btn.disabled = false;
-          btn.textContent = 'Submit to Notion Database';
-          var suc = document.getElementById('suc');
-          suc.style.display = 'block';
-          suc.innerHTML = '✅ <b>Deliverable Created!</b><br><a href="' + res.url + '" target="_blank" style="color:#60A5FA;font-weight:bold;text-decoration:none;">Open in Notion ➔</a>';
-        })
-        .withFailureHandler(function(err) {
-          alert('Error: ' + err);
-          btn.disabled = false;
-          btn.textContent = 'Submit to Notion Database';
-        })
-        .createTaskFromWeb({
-          title: document.getElementById('title').value,
-          priority: document.getElementById('priority').value,
-          complexity: document.getElementById('complexity').value,
-          category: document.getElementById('category').value,
-          dueDate: document.getElementById('due').value,
-          notes: document.getElementById('notes').value
-        });
-    }
-  </script>
-</body>
-</html>`;
-  return HtmlService.createHtmlOutput(html)
-    .setTitle("WASP Task Intake")
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+// Light-touch gate: writes are accepted from the emails listed in the Script
+// Property DASHBOARD_EMAILS (comma separated). Unset means writes are refused.
+// The email is not verified, so anyone who knows a listed address can write.
+function isAuthorized_(supplied) {
+  const allowed = (PropertiesService.getScriptProperties().getProperty("DASHBOARD_EMAILS") || "")
+    .toLowerCase().split(",").map(function (e) { return e.trim(); }).filter(Boolean);
+  return allowed.indexOf(String(supplied || "").trim().toLowerCase()) !== -1;
 }
 
 /**
- * Server-side helper invoked by the Web App form
+ * Web App GET: no public intake form. Tasks are raised from the dashboard.
  */
-function createTaskFromWeb(data) {
+function doGet() {
+  return ContentService.createTextOutput("Raise tasks from the team dashboard.");
+}
+
+/**
+ * Creates a task for the dashboard (private: callers must be authorised first)
+ */
+function createTaskFromWeb_(data) {
   const notionToken = PropertiesService.getScriptProperties().getProperty("NOTION_TOKEN");
   if (!notionToken) {
     throw new Error("NOTION_TOKEN is not configured in Script Properties!");
@@ -546,10 +448,17 @@ function doPost(e) {
     
     let responseObj = { text: "🐝 WASP Engine ready." };
 
+    // Dashboard calls send the signed-in email in the body; Google Chat sends it as
+    // ?key=... on the endpoint URL configured in Google Cloud Console.
+    const supplied = postData.action ? postData.email : (e && e.parameter && e.parameter.key);
+    if (!isAuthorized_(supplied)) {
+      return jsonResponse({ status: "error", message: "Not authorised: this email is not on the team list.", text: "Not authorised." });
+    }
+
     // Handle single task creation from the GitHub Pages dashboard intake modal
     if (postData.action === "create_task") {
       try {
-        const result = createTaskFromWeb(postData.task || {});
+        const result = createTaskFromWeb_(postData.task || {});
         return jsonResponse({ status: "success", id: result.id, url: result.url, assignee_warning: result.assignee_warning || null });
       } catch (err) {
         return jsonResponse({ status: "error", message: err.message || String(err) });

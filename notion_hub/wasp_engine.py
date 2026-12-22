@@ -135,7 +135,7 @@ WASP_SCHEMA = {
         "formula": {
             "expression": (
                 'if(prop("Status") == "Done", "✅ RESOLVED", '
-                'if(prop("Priority Score") >= 500, "🔥 CRITICAL OVERDUE", '
+                'if(prop("Priority Score") >= 500, "🔥 CRITICAL", '
                 'if(prop("Priority Score") >= 250, "🚨 HIGH URGENCY", '
                 'if(prop("Priority Score") >= 100, "⚠️ ELEVATED", "🟢 STABLE"))))'
             )
@@ -864,7 +864,7 @@ https://www.youtube.com/watch?v=jfKfPfyJRdk
 - **Base Weights**: `P1 - Urgent` = **500 pts** (+10/day) | `P2 - High` = **250 pts** (+5/day) | `P3 - Medium` = **100 pts** (+2/day) | `P4 - Low` = **25 pts** (+0.5/day)
 - **Overdue Penalty**: Adds `+100 pts` (P1), `+75 pts` (P2), `+50 pts` (P3), `+25 pts` (P4) if current date exceeds `End Date`.
 - **Done State**: Drops immediately to `0 pts` upon reaching `Done` or `Archived`.
-- **Pill Badges**: `🔥 CRITICAL OVERDUE` (Score >= 500) | `🚨 HIGH URGENCY` (Score >= 250) | `⚠️ ELEVATED` (Score >= 100) | `🟢 STABLE` (Score < 100) | `✅ RESOLVED` (Done)
+- **Pill Badges**: `🔥 CRITICAL` (Score >= 500) | `🚨 HIGH URGENCY` (Score >= 250) | `⚠️ ELEVATED` (Score >= 100) | `🟢 STABLE` (Score < 100) | `✅ RESOLVED` (Done)
 
 ---
 

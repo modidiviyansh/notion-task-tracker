@@ -88,3 +88,10 @@ In any Google Chat Space:
 3. Click **SUBMIT TO NOTION**.
 4. The task is saved directly to your Notion master database `3fff1bcff9b881be9e4fd3df8f014a52`!
 
+
+## Team emails (required)
+
+Writes are refused until the Script Property `DASHBOARD_EMAILS` lists the allowed
+addresses, comma separated (same value as the GitHub secret of that name). Then
+deploy a new version of the web app. For a Google Chat HTTP endpoint, append
+`?key=<a listed email>` to the URL. The old public intake form was removed.

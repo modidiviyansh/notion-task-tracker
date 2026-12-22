@@ -125,7 +125,7 @@ TASK_SCHEMA = {
         "formula": {
             "expression": (
                 'if(prop("Status") == "Done", "✅ RESOLVED", '
-                'if(prop("Priority Score") >= 500, "🔥 CRITICAL OVERDUE", '
+                'if(prop("Priority Score") >= 500, "🔥 CRITICAL", '
                 'if(prop("Priority Score") >= 250, "🚨 HIGH URGENCY", '
                 'if(prop("Priority Score") >= 100, "⚠️ ELEVATED", "🟢 STABLE"))))'
             )
@@ -735,7 +735,7 @@ $$\\text{{Priority Score}} = \\text{{Priority Base Weight}} + (\\text{{Days Elap
 - **Overdue Penalty**: Adds `+100 pts` (P1), `+75 pts` (P2), `+50 pts` (P3), `+25 pts` (P4) if current date exceeds `End Date`.
 - **Done State**: Drops immediately to `0 pts` upon reaching `Done` or `Archived`.
 - **Escalation Badges**:
-  - `🔥 CRITICAL OVERDUE`: Score $\\ge 500$ & Overdue
+  - `🔥 CRITICAL`: Score $\\ge 500$
   - `🚨 HIGH URGENCY`: Score $\\ge 250$
   - `⚠️ ELEVATED`: Score $\\ge 100$
   - `🟢 STABLE`: Score $< 100$

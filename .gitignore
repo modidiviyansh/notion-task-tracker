@@ -6,3 +6,8 @@ node_modules/
 *.egg-info/
 dist/
 build/
+
+# Task data is exported at deploy time and published encrypted only
+docs/data.json
+docs/data.enc.json
+notion_backups/

@@ -39,6 +39,7 @@ def export_static_dashboard_data(client: NotionClient, database_id: str, output_
 
         due_obj = (props.get("Due Date") or {}).get("date") or {}
         due_str = due_obj.get("start", "No Due Date")
+        end_str = ((props.get("End Date") or {}).get("date") or {}).get("start")
         comp_obj = (props.get("Completed At") or {}).get("date") or {}
         comp_str = comp_obj.get("start")
         est_h = (props.get("Estimated Hours") or {}).get("number") or 0.0
@@ -102,6 +103,7 @@ def export_static_dashboard_data(client: NotionClient, database_id: str, output_
             "priority": priority,
             "assignees": people,
             "due_date": due_str,
+            "end_date": end_str,
             "completed_at": comp_str,
             "estimated_hours": est_h,
             "progress_bar": progress_bar,
@@ -127,8 +129,6 @@ def export_static_dashboard_data(client: NotionClient, database_id: str, output_
             "30d": completed_30d
         },
         "assignee_summary": assignee_data,
-        "accountability_score": 82,
-        "rating_label": "🟢 Healthy Cadence",
         "tasks": task_list
     }
 

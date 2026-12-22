@@ -103,6 +103,11 @@ jobs:
           echo "📦 Refreshing docs/data.json for GitHub Pages..."
           python3 -m notion_hub.cli export-dashboard
 
+      - name: Encrypt Dashboard Data
+        env:
+          DASHBOARD_EMAILS: ${{ secrets.DASHBOARD_EMAILS }}
+        run: node tools/encrypt-data.mjs
+
       # --- 6. Deploy Updated Dashboard to GitHub Pages ---
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5

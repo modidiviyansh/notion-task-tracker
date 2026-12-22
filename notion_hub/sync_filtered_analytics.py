@@ -509,33 +509,6 @@ def update_analytics_page(client: NotionClient, data: Dict[str, Any], tables: Li
     print("Analytics page updated successfully!")
 
 
-def append_analytics_to_main_dashboard(client: NotionClient, data: Dict[str, Any], tables: List[Dict[str, Any]]):
-    """Appends filtered tables and visual charts directly to the Task Tracker dashboard."""
-    clean_id = HUB_PAGE_ID.replace("-", "")
-    print(f"Appending filtered analytics to Main Task Tracker ({clean_id})...")
-
-    dashboard_blocks = [
-        make_divider(),
-        make_heading("📊 Filtered Backlog Analysis & Completion Velocity Comparisons", level=2),
-        make_callout(
-            f"⚡ Active Sprint Status: {data['total_pending']} Backlog Deliverables ({data['total_debt_pts']} weighted pts) | {data['completed_7d']} Completed (7d) | Accountability Score: 82/100 (🟢 Healthy Cadence)",
-            emoji="⚡",
-            color="purple_background"
-        ),
-        make_chart_block(data["url_c1"], caption="Backlog Priority Mix & Debt Distribution"),
-        make_chart_block(data["url_c2"], caption="Multi-Horizon Task Completion & Velocity Comparison"),
-        make_heading("📦 Previous & Active Backlog Analysis (By Priority Tier)", level=3),
-        tables[0],
-        make_heading("⏱️ Multi-Horizon Task Completion Comparisons (7d / 15d / 30d)", level=3),
-        tables[1],
-        make_heading("👥 Assignee Accountability & Allocation Matrix", level=3),
-        tables[2]
-    ]
-
-    client._request("PATCH", f"/blocks/{clean_id}/children", {"children": dashboard_blocks})
-    print("Main Dashboard updated successfully with filtered tables and charts!")
-
-
 def main():
     client = NotionClient()
     print("Computing live analytics from master database...")
@@ -545,9 +518,6 @@ def main():
 
     print("Step 1: Refreshing Analytics Sub-Page...")
     update_analytics_page(client, data, tables)
-
-    print("Step 2: Appending Filtered Tables & Visual Charts to Main Task Tracker Dashboard...")
-    append_analytics_to_main_dashboard(client, data, tables)
 
     print("All tasks completed successfully!")
 

@@ -15,7 +15,7 @@ import (
 
 const (
 	nextTasks   = 8 // rows of "urgent and due" on UpNext
-	nextNotices = 5
+	nextNotices = 3
 	awayDays    = 7      // how far ahead "who is away" looks
 	fullDay     = 8 * 60 // the height of the week's bars, unless a day is longer
 )

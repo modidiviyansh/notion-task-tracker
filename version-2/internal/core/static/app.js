@@ -6,60 +6,254 @@
   var dialog = document.getElementById("upadd");
   var input = document.getElementById("upadd-text");
   var preview = document.getElementById("upadd-preview");
+  var assigneeSelect = document.getElementById("upadd-assignee");
+  var prioritySelect = document.getElementById("upadd-priority");
+  var assigneesLoaded = false;
+  var prioritiesLoaded = false;
+
+  var searchDialog = document.getElementById("upsearch");
+  var searchInput = document.getElementById("upsearch-q");
+  var searchResults = document.getElementById("upsearch-results");
+  var activeHit = -1;
+
+  function loadPriorities() {
+    if (prioritiesLoaded || !prioritySelect) return;
+    prioritiesLoaded = true;
+    [["1", "P1 Urgent"], ["2", "P2 High"], ["3", "P3 Medium"], ["4", "P4 Low"]].forEach(function (pair) {
+      var opt = document.createElement("option");
+      opt.value = pair[0];
+      opt.textContent = pair[1];
+      prioritySelect.append(opt);
+    });
+  }
+
+  function loadAssignees() {
+    if (assigneesLoaded || !assigneeSelect || typeof fetch !== "function") return;
+    assigneesLoaded = true;
+    fetch("/search/assignees")
+      .then(function (res) { return res.ok && !res.redirected ? res.json() : null; })
+      .then(function (people) {
+        if (!Array.isArray(people)) return;
+        people.forEach(function (p) {
+          var opt = document.createElement("option");
+          opt.value = String(p.id);
+          opt.textContent = p.name;
+          assigneeSelect.append(opt);
+        });
+      })
+      .catch(function () { assigneesLoaded = false; });
+  }
 
   function openAdd() {
+    if (!dialog || !dialog.showModal) return;
+    if (searchDialog && searchDialog.open) searchDialog.close();
+    loadPriorities();
+    loadAssignees();
     if (!dialog.open) dialog.showModal();
-    input.focus();
+    if (input) input.focus();
+  }
+
+  function openSearch(seed) {
+    if (!searchDialog || !searchDialog.showModal) return;
+    if (dialog && dialog.open) dialog.close();
+    if (typeof seed === "string" && seed && searchInput) {
+      searchInput.value = seed;
+    }
+    if (!searchDialog.open) searchDialog.showModal();
+    if (searchInput) {
+      searchInput.focus();
+      if (searchInput.select) searchInput.select();
+      if (searchInput.value.trim()) runSearch();
+    }
   }
 
   function typing(el) {
     return el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
   }
 
+  function closeOpenDialogs() {
+    if (dialog && dialog.open) dialog.close();
+    if (searchDialog && searchDialog.open) searchDialog.close();
+  }
+
   document.addEventListener("click", function (e) {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    if (dialog && dialog.showModal && e.target.closest("[data-upadd]")) {
+    if (dialog && dialog.showModal && e.target.closest && e.target.closest("[data-upadd]")) {
       e.preventDefault();
       openAdd();
       return;
     }
-    var close = e.target.closest("[data-close]");
+    if (searchDialog && searchDialog.showModal && e.target.closest && e.target.closest("[data-search-open]")) {
+      e.preventDefault();
+      var box = document.querySelector(".toolbar .search input[name=q]");
+      openSearch(box ? box.value : "");
+      return;
+    }
+    if (searchDialog && searchDialog.open && e.target.closest && e.target.closest(".search-hit")) {
+      searchDialog.close();
+      return;
+    }
+    var close = e.target.closest && e.target.closest("[data-close]");
     if (close) close.closest("dialog").close();
-    else if (e.target === dialog) dialog.close(); // a click on the backdrop
+    else if (e.target && e.target.tagName === "DIALOG" && e.target.close) e.target.close(); // backdrop click
   });
 
   if (dialog && dialog.showModal) {
-    document.addEventListener("keydown", function (e) {
-      if (e.defaultPrevented || e.isComposing || e.altKey) return;
-      var key = (e.key || "").toLowerCase();
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === "k") {
-        e.preventDefault();
-        openAdd();
-      } else if (key === "n" && !e.ctrlKey && !e.metaKey && !dialog.open && !typing(e.target)) {
-        e.preventDefault();
-        openAdd();
+    dialog.addEventListener("close", function () {
+      if (typeof URLSearchParams === "function" && location.search && typeof history !== "undefined" && history.replaceState) {
+        var params = new URLSearchParams(location.search);
+        if (params.has("upadd")) {
+          params.delete("upadd");
+          var qs = params.toString();
+          history.replaceState(null, "", location.pathname + (qs ? "?" + qs : "") + (location.hash || ""));
+        }
       }
     });
 
-    var timer, pending;
-    input.addEventListener("input", function () {
-      clearTimeout(timer);
-      if (pending) pending.abort();
-      var text = input.value.trim();
-      if (!text) {
-        preview.textContent = "";
+    if (typeof URLSearchParams === "function" && location.search) {
+      if (new URLSearchParams(location.search).get("upadd") === "1") {
+        openAdd();
+      }
+    }
+
+    var addTimer, addPending;
+    if (input) {
+      input.addEventListener("input", function () {
+        clearTimeout(addTimer);
+        if (addPending) addPending.abort();
+        var text = input.value.trim();
+        if (!text) {
+          preview.textContent = "";
+          return;
+        }
+        addTimer = setTimeout(function () {
+          addPending = new AbortController();
+          fetch("/tasks/preview?text=" + encodeURIComponent(text), { signal: addPending.signal })
+            .then(function (res) {
+              // A redirect means the session ended; never show the sign-in page here.
+              return res.ok && !res.redirected ? res.text() : "";
+            })
+            .then(function (html) { preview.innerHTML = html; })
+            .catch(function () {});
+        }, 200);
+      });
+    }
+  }
+
+  function searchHits() {
+    return searchResults ? Array.from(searchResults.querySelectorAll(".search-hit")) : [];
+  }
+
+  function setActiveHit(index) {
+    var hits = searchHits();
+    hits.forEach(function (el) {
+      el.classList.remove("is-active");
+      el.removeAttribute("aria-selected");
+    });
+    if (!hits.length || index < 0) {
+      activeHit = -1;
+      return;
+    }
+    activeHit = ((index % hits.length) + hits.length) % hits.length;
+    var el = hits[activeHit];
+    el.classList.add("is-active");
+    el.setAttribute("aria-selected", "true");
+    if (el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
+  }
+
+  var searchTimer, searchPending;
+  function runSearch() {
+    if (!searchInput || !searchResults) return;
+    clearTimeout(searchTimer);
+    if (searchPending) searchPending.abort();
+    var q = searchInput.value.trim();
+    if (!q) {
+      searchResults.textContent = "";
+      activeHit = -1;
+      return;
+    }
+    searchPending = new AbortController();
+    fetch("/search?q=" + encodeURIComponent(q) + "&fragment=1", { signal: searchPending.signal })
+      .then(function (res) {
+        return res.ok && !res.redirected ? res.text() : "";
+      })
+      .then(function (html) {
+        searchResults.innerHTML = html;
+        activeHit = -1;
+      })
+      .catch(function () {});
+  }
+
+  if (searchDialog && searchDialog.showModal && searchInput) {
+    searchInput.addEventListener("input", function () {
+      clearTimeout(searchTimer);
+      if (!searchInput.value.trim()) {
+        if (searchPending) searchPending.abort();
+        searchResults.textContent = "";
+        activeHit = -1;
         return;
       }
-      timer = setTimeout(function () {
-        pending = new AbortController();
-        fetch("/tasks/preview?text=" + encodeURIComponent(text), { signal: pending.signal })
-          .then(function (res) {
-            // A redirect means the session ended; never show the sign-in page here.
-            return res.ok && !res.redirected ? res.text() : "";
-          })
-          .then(function (html) { preview.innerHTML = html; })
-          .catch(function () {});
-      }, 200);
+      searchTimer = setTimeout(runSearch, 150);
+    });
+
+    searchDialog.addEventListener("keydown", function (e) {
+      var hits = searchHits();
+      if (e.key === "ArrowDown") {
+        if (!hits.length) return;
+        e.preventDefault();
+        setActiveHit(activeHit < 0 ? 0 : activeHit + 1);
+      } else if (e.key === "ArrowUp") {
+        if (!hits.length) return;
+        e.preventDefault();
+        setActiveHit(activeHit < 0 ? hits.length - 1 : activeHit - 1);
+      } else if (e.key === "Enter" && activeHit >= 0 && hits[activeHit]) {
+        e.preventDefault();
+        var hit = hits[activeHit];
+        searchDialog.close();
+        hit.click();
+      }
+    });
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if (e.defaultPrevented || e.isComposing || e.altKey) return;
+    var key = (e.key || "").toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === "k") {
+      if (searchDialog && searchDialog.showModal) {
+        e.preventDefault();
+        openSearch();
+      } else if (dialog && dialog.showModal) {
+        e.preventDefault();
+        openAdd();
+      }
+      return;
+    }
+    var anyOpen = (dialog && dialog.open) || (searchDialog && searchDialog.open);
+    if (key === "n" && !e.ctrlKey && !e.metaKey && !anyOpen && !typing(e.target) && dialog && dialog.showModal) {
+      e.preventDefault();
+      openAdd();
+    }
+  });
+
+  // Install prompt where the browser offers it.
+  var installBtn = document.getElementById("install-app");
+  var installPrompt = null;
+  if (installBtn) {
+    window.addEventListener("beforeinstallprompt", function (e) {
+      e.preventDefault();
+      installPrompt = e;
+      installBtn.hidden = false;
+    });
+    installBtn.addEventListener("click", function () {
+      if (!installPrompt) return;
+      var p = installPrompt;
+      installPrompt = null;
+      installBtn.hidden = true;
+      Promise.resolve(p.prompt()).catch(function () {});
+    });
+    window.addEventListener("appinstalled", function () {
+      installPrompt = null;
+      installBtn.hidden = true;
     });
   }
 
@@ -146,6 +340,7 @@
       location.assign(res.redirected ? res.url : location.href);
       return;
     }
+    closeOpenDialogs();
     var main = document.getElementById("main");
     var at = document.activeElement;
     var had = at && main.contains(at) && at.matches(controls) ? describe(at) : "";

@@ -1,0 +1,70 @@
+{{define "search-results"}}
+{{if .Total}}
+<div class="search-groups">
+  {{if .Tasks}}
+  <section class="search-group" aria-label="Tasks">
+    <h2 class="search-group-title">Tasks</h2>
+    {{range .Tasks}}
+    <a class="search-hit" href="/tasks/{{.ID}}">
+      <span class="search-hit-main">
+        <span class="key">{{.Key}}</span>
+        <span class="truncate">{{.Title}}</span>
+      </span>
+      <span class="search-hit-meta">
+        {{template "priority" .Priority}}
+        {{template "status" .Status}}
+      </span>
+    </a>
+    {{end}}
+  </section>
+  {{end}}
+
+  {{if .Docs}}
+  <section class="search-group" aria-label="Documents">
+    <h2 class="search-group-title">Documents</h2>
+    {{range .Docs}}
+    <a class="search-hit" href="/docs/{{.ID}}">
+      <span class="search-hit-main">
+        <span class="search-hit-title">{{.Title}}</span>
+        {{if .Snippet}}<span class="muted search-hit-snippet">{{.Snippet}}</span>{{end}}
+      </span>
+      <span class="key">{{date .UpdatedAt}}</span>
+    </a>
+    {{end}}
+  </section>
+  {{end}}
+
+  {{if .Links}}
+  <section class="search-group" aria-label="App links">
+    <h2 class="search-group-title">App links</h2>
+    {{range .Links}}
+    <a class="search-hit" href="{{.URL}}" target="_blank" rel="noopener noreferrer">
+      <span class="search-hit-main">
+        <span>{{.Name}}</span>
+        {{if .Description}}<span class="muted search-hit-snippet">{{.Description}}</span>{{end}}
+      </span>
+      <span class="muted" aria-hidden="true">&#8599;</span>
+    </a>
+    {{end}}
+  </section>
+  {{end}}
+
+  {{if and .IsLead .People}}
+  <section class="search-group" aria-label="People">
+    <h2 class="search-group-title">People</h2>
+    {{range .People}}
+    <a class="search-hit" href="/tasks?person={{.ID}}">
+      <span class="search-hit-main">
+        {{template "avatar" .Name}}
+        <span>{{.Name}}</span>
+      </span>
+      <span class="pill">{{.RoleLabel}}</span>
+    </a>
+    {{end}}
+  </section>
+  {{end}}
+</div>
+{{else if .Query}}
+<p class="muted search-empty">Nothing matches &ldquo;{{.Query}}&rdquo;.</p>
+{{end}}
+{{end}}

@@ -12,6 +12,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Instrument+Serif:ital@1&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="{{asset "core/app.css"}}">
 <script src="{{asset "core/app.js"}}" defer></script>
+{{if and .User (not .Bare)}}<link rel="stylesheet" href="{{asset "tasks/panel.css"}}">
+<script src="{{asset "tasks/panel.js"}}" defer></script>{{end}}
 {{block "head" .}}{{end}}
 </head>
 {{if and .User (not .Bare)}}<body class="app">
@@ -21,21 +23,36 @@
   <button type="button" class="btn btn-sm menu-button" popovertarget="nav">Menu</button>
 </header>
 <nav class="side" id="nav" popover aria-label="Main">
-  {{template "brand"}}
+  <div class="side-head">
+    {{template "brand"}}
+    <button type="button" class="btn btn-sm btn-ghost side-close" popovertarget="nav" popovertargetaction="hide" aria-label="Close menu">&times;</button>
+  </div>
   <ul class="nav">
     <li><a href="/"{{if eq .Nav "next"}} aria-current="page"{{end}}>UpNext</a></li>
-    <li><a href="/board"{{if eq .Nav "board"}} aria-current="page"{{end}}>UpBoard</a></li>
-    <li><a href="/tasks"{{if eq .Nav "tasks"}} aria-current="page"{{end}}>UpTasks</a></li>
+    <li><a href="/tasks"{{if or (eq .Nav "tasks") (eq .Nav "board")}} aria-current="page"{{end}}>UpTasks</a></li>
     <li><a href="/docs"{{if eq .Nav "docs"}} aria-current="page"{{end}}>UpDocs</a></li>
-    <li><a href="/hours"{{if eq .Nav "hours"}} aria-current="page"{{end}}>UpHours</a></li>
-    <li><a href="/leave"{{if eq .Nav "leave"}} aria-current="page"{{end}}>UpLeave</a></li>
-    <li><a href="/analytics"{{if eq .Nav "analytics"}} aria-current="page"{{end}}>Uplytics</a></li>
-    <li><a href="/notices"{{if eq .Nav "notices"}} aria-current="page"{{end}}>UpNotices</a></li>
-    <li><a href="/links"{{if eq .Nav "links"}} aria-current="page"{{end}}>UpLinks</a></li>
-    {{if .User.IsAdmin}}<li><a href="/team"{{if eq .Nav "team"}} aria-current="page"{{end}}>UpTeam</a></li>{{end}}
+    <li><a href="/hours"{{if and (eq .Nav "hours") (ne .Path "/hours/approvals")}} aria-current="page"{{end}}>UpHours</a></li>
+    <li><a href="/leave"{{if and (eq .Nav "leave") (ne .Path "/leave/approvals")}} aria-current="page"{{end}}>UpLeave</a></li>
   </ul>
+  {{if .User.IsLead}}
+  <div class="nav-group">
+    <p class="nav-kicker">UpTeam</p>
+    <ul class="nav">
+      {{if .User.IsAdmin}}<li><a href="/team"{{if eq .Nav "team"}} aria-current="page"{{end}}>People</a></li>{{end}}
+      <li><a href="/hours/approvals"{{if eq .Path "/hours/approvals"}} aria-current="page"{{end}}>Hours approvals</a></li>
+      <li><a href="/leave/approvals"{{if eq .Path "/leave/approvals"}} aria-current="page"{{end}}>Leave approvals</a></li>
+      <li><a href="/analytics"{{if eq .Nav "analytics"}} aria-current="page"{{end}}>Uplytics</a></li>
+    </ul>
+  </div>
+  {{end}}
   <div class="side-foot">
-    <ul class="nav"><li><a href="/connect"{{if eq .Nav "connect"}} aria-current="page"{{end}}>UpConnect</a></li></ul>
+    <ul class="nav nav-secondary">
+      {{if not .User.IsLead}}<li><a href="/analytics"{{if eq .Nav "analytics"}} aria-current="page"{{end}}>Uplytics</a></li>{{end}}
+      <li><a href="/notices"{{if eq .Nav "notices"}} aria-current="page"{{end}}>UpNotices</a></li>
+      <li><a href="/links"{{if eq .Nav "links"}} aria-current="page"{{end}}>UpLinks</a></li>
+      <li><a href="/connect"{{if eq .Nav "connect"}} aria-current="page"{{end}}>UpConnect</a></li>
+    </ul>
+    <button type="button" class="btn btn-sm btn-ghost install-btn" id="install-app" hidden>Install app</button>
     {{template "theme" .}}
     <div class="me">
       <span class="avatar">{{initials .User.Name}}</span>
@@ -47,17 +64,52 @@
 </nav>
 <div class="shell">
   <div class="toolbar">
-    <form class="search" action="/tasks" method="get" role="search">
-      <input type="hidden" name="tab" value="all">
-      <input type="search" name="q" value="{{.Search}}" placeholder="Search tasks" aria-label="Search tasks">
+    <form class="search" action="/search" method="get" role="search">
+      <input type="search" name="q" value="{{.Search}}" placeholder="Search tasks, docs, links{{if .User.IsLead}}, people{{end}}" aria-label="Search">
+      <button type="button" class="search-kbd js-only" data-search-open title="Quick search (Ctrl/⌘+K)" aria-label="Quick search">Ctrl+K</button>
     </form>
-    <a class="btn btn-primary" href="/tasks/new" data-upadd title="Add a task (N or Ctrl/⌘+K)">UpAdd <kbd>N</kbd></a>
+    <a class="btn btn-primary" href="/tasks/new" data-upadd title="Add a task (N)">UpAdd <kbd>N</kbd></a>
   </div>
   <main id="main">
     {{template "flash" .}}
     {{block "content" .}}{{end}}
   </main>
 </div>
+<nav class="bottom-bar" aria-label="Quick navigation">
+  <a href="/"{{if eq .Nav "next"}} aria-current="page"{{end}}>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+    <span>Home</span>
+  </a>
+  <a href="/tasks"{{if or (eq .Nav "tasks") (eq .Nav "board")}} aria-current="page"{{end}}>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>
+    <span>Tasks</span>
+  </a>
+  <a href="/tasks/new" class="bottom-add" data-upadd>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    <span>Add</span>
+  </a>
+  <a href="/hours"{{if eq .Nav "hours"}} aria-current="page"{{end}}>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+    <span>Hours</span>
+  </a>
+  <button type="button" popovertarget="nav">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    <span>Menu</span>
+  </button>
+</nav>
+<dialog class="dialog search-dialog" id="upsearch" aria-labelledby="upsearch-title">
+  <form method="get" action="/search" role="search" id="upsearch-form">
+    <div class="row between">
+      <p class="kicker" id="upsearch-title">Search</p>
+      <button type="button" class="btn btn-sm btn-ghost" data-close aria-label="Close search">Esc</button>
+    </div>
+    <input type="search" id="upsearch-q" name="q" maxlength="200" autocomplete="off"
+      placeholder="Search tasks, docs, links{{if .User.IsLead}}, people{{end}}" aria-label="Quick search"
+      aria-controls="upsearch-results" aria-autocomplete="list">
+  </form>
+  <div id="upsearch-results" role="listbox" aria-live="polite"></div>
+  <p class="hint search-hint">Use <kbd>&uarr;</kbd> <kbd>&darr;</kbd> to move, <kbd>Enter</kbd> to open.</p>
+</dialog>
 <dialog class="dialog" id="upadd" aria-labelledby="upadd-title">
   <form method="post" action="/tasks/quick">
     <p class="kicker">UpAdd</p>
@@ -65,10 +117,18 @@
     <input type="text" id="upadd-text" name="text" required maxlength="500" autocomplete="off"
       placeholder="Call the printer tomorrow p1 @name #project" aria-label="New task">
     <div id="upadd-preview" aria-live="polite"></div>
-    <p class="hint">Type a date (tomorrow, next fri, 05/01), a priority (p1 to p4), @person or #project.</p>
-    <div class="row end">
-      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
-      <button class="btn btn-primary">Add task</button>
+    <div class="form-row upadd-pickers">
+      <label class="field">Due <input type="date" id="upadd-due" name="due"></label>
+      <label class="field">Owner <select id="upadd-assignee" name="assignee"><option value="">Auto (you)</option></select></label>
+      <label class="field">Priority <select id="upadd-priority" name="priority"><option value="">Auto</option></select></label>
+    </div>
+    <p class="hint">Type a date (tomorrow, next fri, 05/01), a priority (p1 to p4), @person or #project, or pick them above.</p>
+    <div class="row between upadd-actions">
+      <label class="check"><input type="checkbox" id="upadd-another" name="another" value="1"> Add another</label>
+      <div class="row end">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button class="btn btn-primary">Add task</button>
+      </div>
     </div>
   </form>
 </dialog>

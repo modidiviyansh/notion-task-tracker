@@ -195,9 +195,9 @@ func TestShellNavigationUpAddAndPWA(t *testing.T) {
 		`href="/static/tasks/panel.css"`,
 		`src="/static/tasks/panel.js" defer`,
 		`href="/">UpNext</a>`,
-		`href="/tasks">UpTasks</a>`,
+		`href="/tasks">UpProjects</a>`,
 		`href="/docs">UpDocs</a>`,
-		`href="/hours">UpHours</a>`,
+		`href="/hours">UpTime</a>`,
 		`href="/leave">UpLeave</a>`,
 		`href="/analytics">Uplytics</a>`,
 		`href="/notices">UpNotices</a>`,
@@ -218,15 +218,15 @@ func TestShellNavigationUpAddAndPWA(t *testing.T) {
 			t.Errorf("member page missing %q", want)
 		}
 	}
-	for _, forbid := range []string{`UpTeam`, `href="/team"`, `href="/hours/approvals"`, `href="/leave/approvals"`, `>UpBoard</a>`} {
+	for _, forbid := range []string{`href="/team"`, `href="/hours/approvals"`, `href="/leave/approvals"`, `>UpBoard</a>`} {
 		if strings.Contains(mPage, forbid) {
 			t.Errorf("member page should not contain %q", forbid)
 		}
 	}
 
-	// Team manager shell: has UpTeam with approvals and Uplytics, but not /team (People).
+	// Team manager shell: has approvals and Uplytics, but not /team (People).
 	mgrPage := env.Get(manager, "/search").Body.String()
-	for _, want := range []string{`UpTeam`, `href="/hours/approvals"`, `href="/leave/approvals"`, `href="/analytics"`} {
+	for _, want := range []string{`href="/hours/approvals"`, `href="/leave/approvals"`, `href="/analytics"`} {
 		if !strings.Contains(mgrPage, want) {
 			t.Errorf("manager page missing %q", want)
 		}

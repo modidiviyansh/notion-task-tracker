@@ -163,8 +163,8 @@ func TestFeatureViews(t *testing.T) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	if strings.Contains(body, "UpTeam") || !strings.Contains(env.Get(env.Admin, "/a").Body.String(), "UpTeam") {
-		t.Error("UpTeam belongs to admins only")
+	if strings.Contains(body, `href="/team"`) || !strings.Contains(env.Get(env.Admin, "/a").Body.String(), `href="/team"`) {
+		t.Error("the People page belongs to admins only")
 	}
 	if strings.Contains(body, "onclick=") || strings.Count(body, "<script") != strings.Count(body, "<script src=") {
 		t.Error("only external scripts are allowed")

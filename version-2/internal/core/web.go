@@ -38,7 +38,7 @@ type ViewData struct {
 	Data       any   // Page.Data
 	Bare       bool
 	Flash      *Flash
-	Theme      string // "", "light" or "dark"
+	Theme      string // "light", "dark" or "auto"
 	Path       string // request path
 	URL        string // request path and query, for "return here" fields
 	Search     string // the toolbar search box

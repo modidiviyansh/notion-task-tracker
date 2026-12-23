@@ -17,88 +17,90 @@
 {{block "head" .}}{{end}}
 </head>
 {{if and .User (not .Bare)}}<body class="app">
+{{$time := or (eq .Nav "hours") (eq .Nav "leave")}}{{$teamNav := or (eq .Nav "team") (eq .Nav "analytics") (eq .Nav "notices") (eq .Nav "links") (eq .Nav "connect")}}{{$approvals := or (eq .Path "/hours/approvals") (eq .Path "/leave/approvals")}}
 <a class="skip" href="#main">Skip to content</a>
-<header class="topbar">
+<header class="topbar toolbar">
   {{template "brand"}}
-  <button type="button" class="btn btn-sm menu-button" popovertarget="nav">Menu</button>
+  <nav class="mainnav" aria-label="Main">
+    <a href="/"{{if eq .Nav "next"}} aria-current="page"{{end}}>UpNext</a>
+    <a href="/tasks"{{if or (eq .Nav "tasks") (eq .Nav "board") (eq .Nav "projects")}} aria-current="page"{{end}}>UpProjects</a>
+    <a href="/hours"{{if and $time (not $approvals)}} aria-current="page"{{end}}>UpTime</a>
+    <a href="/docs"{{if eq .Nav "docs"}} aria-current="page"{{end}}>UpDocs</a>
+    <a href="{{if .User.IsAdmin}}/team{{else if .User.IsLead}}/hours/approvals{{else}}/notices{{end}}"{{if or $teamNav $approvals}} aria-current="page"{{end}}>UpTeam</a>
+  </nav>
+  <span class="spacer"></span>
+  <a class="searchbtn" href="/search" data-search-open>Search <kbd>Ctrl K</kbd></a>
+  <a class="bell{{if .Unread}} has-unread{{end}}" href="/inbox"{{if eq .Nav "inbox"}} aria-current="page"{{end}} aria-label="Inbox{{if .Unread}} ({{.Unread}} unread){{end}}" title="Inbox">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+    {{if .Unread}}<span class="bell-count">{{if gt .Unread 99}}99+{{else}}{{.Unread}}{{end}}</span>{{end}}
+  </a>
+  <a class="btn btn-primary" href="/tasks/new" data-upadd title="Add a task (N)">UpAdd <kbd>N</kbd></a>
+  <button type="button" class="me-btn" popovertarget="nav" aria-label="Menu for {{.User.Name}}">{{initials .User.Name}}</button>
 </header>
-<nav class="side" id="nav" popover aria-label="Main">
-  <div class="side-head">
-    {{template "brand"}}
-    <button type="button" class="btn btn-sm btn-ghost side-close" popovertarget="nav" popovertargetaction="hide" aria-label="Close menu">&times;</button>
+<div class="menu" id="nav" popover>
+  <div class="menu-head">
+    <span class="truncate">{{.User.Name}}</span>
+    <button type="button" class="btn btn-sm btn-ghost" popovertarget="nav" popovertargetaction="hide" aria-label="Close menu">&times;</button>
   </div>
-  <ul class="nav">
-    <li><a href="/"{{if eq .Nav "next"}} aria-current="page"{{end}}>UpNext</a></li>
-    <li><a href="/tasks"{{if or (eq .Nav "tasks") (eq .Nav "board")}} aria-current="page"{{end}}>UpTasks</a></li>
-    <li><a href="/docs"{{if eq .Nav "docs"}} aria-current="page"{{end}}>UpDocs</a></li>
-    <li><a href="/hours"{{if and (eq .Nav "hours") (ne .Path "/hours/approvals")}} aria-current="page"{{end}}>UpHours</a></li>
-    <li><a href="/leave"{{if and (eq .Nav "leave") (ne .Path "/leave/approvals")}} aria-current="page"{{end}}>UpLeave</a></li>
+  <ul class="only-phone">
+    <li><a href="/search">Search</a></li>
+    <li><a href="/docs">UpDocs</a></li>
+    <li><a href="/leave">UpLeave</a></li>
   </ul>
-  {{if .User.IsLead}}
-  <div class="nav-group">
-    <p class="nav-kicker">UpTeam</p>
-    <ul class="nav">
-      {{if .User.IsAdmin}}<li><a href="/team"{{if eq .Nav "team"}} aria-current="page"{{end}}>People</a></li>{{end}}
-      <li><a href="/hours/approvals"{{if eq .Path "/hours/approvals"}} aria-current="page"{{end}}>Hours approvals</a></li>
-      <li><a href="/leave/approvals"{{if eq .Path "/leave/approvals"}} aria-current="page"{{end}}>Leave approvals</a></li>
-      <li><a href="/analytics"{{if eq .Nav "analytics"}} aria-current="page"{{end}}>Uplytics</a></li>
-    </ul>
-  </div>
-  {{end}}
-  <div class="side-foot">
-    <ul class="nav nav-secondary">
-      {{if not .User.IsLead}}<li><a href="/analytics"{{if eq .Nav "analytics"}} aria-current="page"{{end}}>Uplytics</a></li>{{end}}
-      <li><a href="/notices"{{if eq .Nav "notices"}} aria-current="page"{{end}}>UpNotices</a></li>
-      <li><a href="/links"{{if eq .Nav "links"}} aria-current="page"{{end}}>UpLinks</a></li>
-      <li><a href="/connect"{{if eq .Nav "connect"}} aria-current="page"{{end}}>UpConnect</a></li>
-    </ul>
-    <button type="button" class="btn btn-sm btn-ghost install-btn" id="install-app" hidden>Install app</button>
+  <ul>
+    {{if .User.IsAdmin}}<li><a href="/team">People</a></li>{{end}}
+    {{if .User.IsLead}}<li><a href="/hours/approvals">Hours approvals</a></li>
+    <li><a href="/leave/approvals">Leave approvals</a></li>{{end}}
+    <li><a href="/analytics">Uplytics</a></li>
+    <li><a href="/notices">UpNotices</a></li>
+    <li><a href="/links">UpLinks</a></li>
+    <li><a href="/connect">UpConnect</a></li>
+    <li><button type="button" class="install-btn" id="install-app" hidden>Install app</button></li>
+  </ul>
+  <div class="menu-foot">
     {{template "theme" .}}
-    <div class="me">
-      <span class="avatar">{{initials .User.Name}}</span>
-      <span class="truncate">{{.User.Name}}</span>
-      <form method="post" action="/logout"><button class="linklike">Sign out</button></form>
-    </div>
+    <form method="post" action="/logout"><button class="linklike">Sign out</button></form>
     <p class="tagline">Built to <em>rise.</em></p>
   </div>
-</nav>
-<div class="shell">
-  <div class="toolbar">
-    <form class="search" action="/search" method="get" role="search">
-      <input type="search" name="q" value="{{.Search}}" placeholder="Search tasks, docs, links{{if .User.IsLead}}, people{{end}}" aria-label="Search">
-      <button type="button" class="search-kbd js-only" data-search-open title="Quick search (Ctrl/⌘+K)" aria-label="Quick search">Ctrl+K</button>
-    </form>
-    <a class="bell{{if .Unread}} has-unread{{end}}" href="/inbox"{{if eq .Nav "inbox"}} aria-current="page"{{end}} aria-label="Inbox{{if .Unread}} ({{.Unread}} unread){{end}}" title="Inbox">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-      {{if .Unread}}<span class="bell-count">{{if gt .Unread 99}}99+{{else}}{{.Unread}}{{end}}</span>{{end}}
-    </a>
-    <a class="btn btn-primary" href="/tasks/new" data-upadd title="Add a task (N)">UpAdd <kbd>N</kbd></a>
-  </div>
-  <main id="main">
-    {{template "flash" .}}
-    {{block "content" .}}{{end}}
-  </main>
 </div>
+{{if or $time $teamNav $approvals}}<nav class="subnav" aria-label="Section">
+  {{if and $time (not $approvals)}}
+  <a href="/hours"{{if eq .Nav "hours"}} aria-current="page"{{end}}>UpHours</a>
+  <a href="/leave"{{if eq .Nav "leave"}} aria-current="page"{{end}}>UpLeave</a>
+  {{else}}
+  {{if .User.IsAdmin}}<a href="/team"{{if eq .Nav "team"}} aria-current="page"{{end}}>People</a>{{end}}
+  {{if .User.IsLead}}<a href="/hours/approvals"{{if eq .Path "/hours/approvals"}} aria-current="page"{{end}}>Hours approvals</a>
+  <a href="/leave/approvals"{{if eq .Path "/leave/approvals"}} aria-current="page"{{end}}>Leave approvals</a>{{end}}
+  <a href="/analytics"{{if eq .Nav "analytics"}} aria-current="page"{{end}}>Uplytics</a>
+  <a href="/notices"{{if eq .Nav "notices"}} aria-current="page"{{end}}>UpNotices</a>
+  <a href="/links"{{if eq .Nav "links"}} aria-current="page"{{end}}>UpLinks</a>
+  <a href="/connect"{{if eq .Nav "connect"}} aria-current="page"{{end}}>UpConnect</a>
+  {{end}}
+</nav>{{end}}
+<main id="main">
+  {{template "flash" .}}
+  {{block "content" .}}{{end}}
+</main>
 <nav class="bottom-bar" aria-label="Quick navigation">
   <a href="/"{{if eq .Nav "next"}} aria-current="page"{{end}}>
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
-    <span>Home</span>
+    <span>UpNext</span>
   </a>
-  <a href="/tasks"{{if or (eq .Nav "tasks") (eq .Nav "board")}} aria-current="page"{{end}}>
+  <a href="/tasks"{{if or (eq .Nav "tasks") (eq .Nav "board") (eq .Nav "projects")}} aria-current="page"{{end}}>
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>
-    <span>Tasks</span>
+    <span>Projects</span>
   </a>
-  <a href="/tasks/new" class="bottom-add" data-upadd>
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+  <a href="/tasks/new" class="bottom-add" data-upadd aria-label="Add a task">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     <span>Add</span>
   </a>
-  <a href="/hours"{{if eq .Nav "hours"}} aria-current="page"{{end}}>
+  <a href="/hours"{{if $time}} aria-current="page"{{end}}>
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-    <span>Hours</span>
+    <span>Time</span>
   </a>
   <button type="button" popovertarget="nav">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
-    <span>Menu</span>
+    <span>More</span>
   </button>
 </nav>
 <dialog class="dialog search-dialog" id="upsearch" aria-labelledby="upsearch-title">
@@ -123,6 +125,11 @@
     <input type="text" id="upadd-text" name="text" required maxlength="500" autocomplete="off"
       placeholder="Call the printer tomorrow p1 @name #project" aria-label="New task">
     <div id="upadd-preview" aria-live="polite"></div>
+    <details class="upadd-more">
+      <summary>Add subtasks and notes</summary>
+      <label class="field">Subtasks, one per line <textarea id="upadd-subtasks" name="subtasks" rows="3" maxlength="4000"></textarea></label>
+      <label class="field">Notes <textarea id="upadd-notes" name="notes" rows="2" maxlength="20000"></textarea></label>
+    </details>
     <div class="form-row upadd-pickers">
       <label class="field">Due <input type="date" id="upadd-due" name="due"></label>
       <label class="field">Owner <select id="upadd-assignee" name="assignee"><option value="">Auto (you)</option></select></label>
@@ -149,7 +156,7 @@
 </body>
 {{end}}</html>{{end}}
 
-{{define "brand"}}<a class="brand" href="/"><span class="logo-tile"><img src="{{asset "core/logo.svg"}}" alt="" width="22" height="26"></span><span>UpDesk</span></a>{{end}}
+{{define "brand"}}<a class="brand" href="/"><span>Up<em>Desk</em></span></a>{{end}}
 
 {{define "flash"}}{{with .Flash}}{{if .Undo}}<div data-undo class="flash flash-{{.Kind}}" role="status">{{.Message}}{{with .Undo}}
   <form method="post" action="/tasks/{{.Task}}/set" data-quick>
@@ -164,9 +171,9 @@
 
 {{define "theme"}}<form class="theme" method="post" action="/theme" aria-label="Theme">
   <input type="hidden" name="next" value="{{.URL}}">
-  <button name="theme" value="" aria-pressed="{{if eq .Theme ""}}true{{else}}false{{end}}">Auto</button>
   <button name="theme" value="light" aria-pressed="{{if eq .Theme "light"}}true{{else}}false{{end}}">Light</button>
   <button name="theme" value="dark" aria-pressed="{{if eq .Theme "dark"}}true{{else}}false{{end}}">Dark</button>
+  <button name="theme" value="auto" aria-pressed="{{if eq .Theme "auto"}}true{{else}}false{{end}}">Auto</button>
 </form>{{end}}
 
 {{/* {{template "priority" .Priority}} shows nothing for 0. */}}

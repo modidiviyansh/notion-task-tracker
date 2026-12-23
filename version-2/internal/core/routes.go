@@ -14,10 +14,10 @@ import (
 const themeCookie = "updesk_theme"
 
 func theme(r *http.Request) string {
-	if c, err := r.Cookie(themeCookie); err == nil && (c.Value == "light" || c.Value == "dark") {
+	if c, err := r.Cookie(themeCookie); err == nil && (c.Value == "dark" || c.Value == "auto") {
 		return c.Value
 	}
-	return "" // follow the device
+	return "light"
 }
 
 func (a *App) setTheme(w http.ResponseWriter, r *http.Request) {
@@ -26,7 +26,7 @@ func (a *App) setTheme(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch v := r.PostFormValue("theme"); v {
-	case "light", "dark":
+	case "dark", "auto":
 		http.SetCookie(w, a.cookie(themeCookie, v, "/", 365*24*time.Hour))
 	default:
 		http.SetCookie(w, a.cookie(themeCookie, "", "/", -1))

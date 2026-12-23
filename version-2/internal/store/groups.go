@@ -8,9 +8,9 @@ import (
 	"updesk/internal/core"
 )
 
-// ProjectProgress summarizes task counts for one project group (ProjectID 0 is
+// ProjectCounts summarizes task counts for one project group (ProjectID 0 is
 // "No project").
-type ProjectProgress struct {
+type ProjectCounts struct {
 	ProjectID   int64
 	ProjectName string
 	ProjectSlug string
@@ -20,7 +20,7 @@ type ProjectProgress struct {
 }
 
 // PctDone returns the whole percentage of non-archived tasks that are done.
-func (p ProjectProgress) PctDone() int {
+func (p ProjectCounts) PctDone() int {
 	total := p.Open + p.Done
 	if total <= 0 || p.Done <= 0 {
 		return 0
@@ -105,8 +105,8 @@ func (s *Store) ListGrouped(ctx context.Context, u *core.User, f Filter, groupBy
 // "No project") over tasks visible to u matching f (ignoring Tab/Status so
 // progress reflects the project's full completion, while AssigneeID/Search/ProjectID
 // narrow it when set).
-func (s *Store) ProjectStats(ctx context.Context, u *core.User, f Filter) (map[int64]ProjectProgress, error) {
-	out := map[int64]ProjectProgress{}
+func (s *Store) ProjectStats(ctx context.Context, u *core.User, f Filter) (map[int64]ProjectCounts, error) {
+	out := map[int64]ProjectCounts{}
 	if !signedIn(u) {
 		return out, nil
 	}
@@ -137,7 +137,7 @@ func (s *Store) ProjectStats(ctx context.Context, u *core.User, f Filter) (map[i
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var p ProjectProgress
+		var p ProjectCounts
 		if err := rows.Scan(&p.ProjectID, &p.ProjectName, &p.ProjectSlug, &p.Open, &p.Done, &p.Late); err != nil {
 			return nil, err
 		}

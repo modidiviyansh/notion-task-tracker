@@ -354,7 +354,7 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 	f.views.Render(w, r, u, "list.html", core.Page{Title: title, Nav: "tasks", Data: d})
 }
 
-func groupByProject(tasks []store.Task, stats map[int64]store.ProjectProgress, team []core.User, here string, showShipped bool) []taskGroup {
+func groupByProject(tasks []store.Task, stats map[int64]store.ProjectCounts, team []core.User, here string, showShipped bool) []taskGroup {
 	var groups []taskGroup
 	var cur []store.Task
 	curPID := int64(-1)

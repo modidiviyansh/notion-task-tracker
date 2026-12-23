@@ -1,0 +1,336 @@
+/* UpProjects and task templates. Built on core's tokens and shared classes. */
+
+.proj-list,
+.proj-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.proj-section {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.proj-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 12px 14px;
+  background: var(--lane);
+}
+
+.proj-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -.015em;
+}
+
+.proj-name a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.proj-name a:hover {
+  color: var(--link);
+}
+
+.proj-bar {
+  width: min(160px, 100%);
+  flex: 0 1 160px;
+  height: 6px;
+}
+
+.proj-stats {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.proj-head .spacer {
+  flex: 1;
+}
+
+.proj-open {
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.proj-open:hover {
+  text-decoration: underline;
+}
+
+.proj-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  padding: 6px 14px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  transition: background .15s var(--ease);
+  min-width: 0;
+}
+
+.task-row:hover {
+  background: var(--hover);
+}
+
+.task-row > form {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.task-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.task-title:hover {
+  color: var(--link);
+}
+
+.task-row.is-done .task-title {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.task-meta {
+  font: 500 11px var(--f-mono);
+  color: var(--muted);
+  white-space: nowrap;
+  flex: none;
+}
+
+.task-due {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-align: right;
+  flex: none;
+}
+
+.task-due.late {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.task-row .avatar {
+  width: 22px;
+  height: 22px;
+  font-size: 9px;
+}
+
+.task-row .avatars .avatar + .avatar {
+  margin-left: -6px;
+}
+
+.av-none {
+  background: transparent;
+  color: var(--muted);
+  border: 1.5px dashed color-mix(in srgb, var(--muted) 55%, transparent);
+}
+
+.proj-more {
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  font-weight: 600;
+  background: var(--surface);
+}
+
+.proj-more a {
+  text-decoration: none;
+}
+
+.proj-more a:hover {
+  text-decoration: underline;
+}
+
+/* Single project layout */
+.proj-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (min-width: 960px) {
+  .proj-layout {
+    grid-template-columns: minmax(0, 1fr) 310px;
+  }
+}
+
+.shell.has-panel .proj-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.proj-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.proj-side .card {
+  margin-bottom: 0;
+}
+
+.proj-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin: 12px 0 0;
+}
+
+.proj-metrics div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.proj-metrics dt {
+  font-size: 12px;
+}
+
+.proj-metrics dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.proj-detail-line {
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+.proj-desc {
+  font-size: 13.5px;
+  margin-bottom: 10px;
+}
+
+.proj-desc > :last-child {
+  margin-bottom: 0;
+}
+
+[data-proj-edit-trigger] {
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+[data-proj-edit-trigger]:hover {
+  background: color-mix(in srgb, var(--surface-2) 45%, transparent);
+}
+
+.proj-edit summary {
+  display: inline-flex;
+  list-style: none;
+}
+
+.proj-edit summary::-webkit-details-marker {
+  display: none;
+}
+
+.proj-edit-form {
+  margin-top: 10px;
+}
+
+/* Templates */
+.tpl-create {
+  margin-bottom: 16px;
+}
+
+.tpl-summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.tpl-form {
+  margin-top: 12px;
+}
+
+.tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 14px;
+}
+
+.tpl-grid .card {
+  margin-bottom: 0;
+}
+
+.tpl-head {
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.tpl-head .card-title {
+  margin-bottom: 2px;
+}
+
+.tpl-title {
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+.tpl-meta {
+  margin-bottom: 8px;
+}
+
+.tpl-subs {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.tpl-subs li + li {
+  margin-top: 3px;
+}
+
+.tpl-body {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.tpl-body summary {
+  cursor: pointer;
+}
+
+.tpl-body .prose {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+@media (max-width: 520px) {
+  .task-row {
+    gap: 8px;
+    padding: 6px 10px;
+  }
+  .task-repeat {
+    display: none;
+  }
+  .proj-head {
+    padding: 10px 12px;
+  }
+}

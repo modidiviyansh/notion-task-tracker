@@ -1,0 +1,107 @@
+{{define "head"}}<link rel="stylesheet" href="{{asset "projects/projects.css"}}">
+<script src="{{asset "projects/projects.js"}}" defer></script>{{end}}
+
+{{define "content"}}
+{{with .Data}}
+<header class="page-head">
+  <div>
+    <p class="kicker"><a href="/projects">Projects</a> / {{.Summary.Project.Slug}}</p>
+    <h1>{{.Summary.Project.Name}}{{if .Summary.Project.Archived}} <span class="pill">Archived</span>{{end}}</h1>
+    <p>{{.PercentDone}}% done · {{.OpenCount}} open · {{.DoneCount}} done{{if .LateCount}} · <span class="late">{{.LateCount}} late</span>{{else if .OpenCount}} · on track{{end}}{{if .Summary.Project.TargetDate}} · <span{{if isTargetLate .Summary.Project.TargetDate .OpenCount}} class="late"{{end}}>Target {{date .Summary.Project.TargetDate}}</span>{{end}} · {{if $.User.IsLead}}Hours{{else}}Your hours{{end}} {{duration .Summary.Minutes}}</p>
+  </div>
+  <div class="row">
+    <div class="seg" role="navigation" aria-label="View">
+      <a href="/projects" aria-current="page">Projects</a>
+      <a href="/tasks?project={{.Summary.Project.ID}}">List</a>
+      <a href="/board?project={{.Summary.Project.ID}}">Board</a>
+    </div>
+    <a class="btn" href="/templates">Templates</a>
+  </div>
+</header>
+
+<div class="proj-layout">
+  <div class="proj-main">
+    {{if .Groups}}
+      {{range .Groups}}<section class="proj-section">
+        <div class="proj-head">
+          <h2 class="proj-name{{if .Late}} late{{end}}">{{.Name}}</h2>
+          <span class="mono muted">{{.Count}}</span>
+        </div>
+        <ul class="proj-rows">
+          {{range .Rows}}{{template "project-task-row" .}}{{end}}
+        </ul>
+      </section>{{end}}
+    {{else}}
+      <div class="empty card"><p>All caught up. Nothing open in this project.</p></div>
+    {{end}}
+
+    {{if .RecentDone}}
+    <section class="proj-section">
+      <div class="proj-head">
+        <h2 class="proj-name">Recently finished</h2>
+        <span class="spacer"></span>
+        <a class="proj-open" href="/tasks?tab=shipped&project={{.Summary.Project.ID}}">All shipped</a>
+      </div>
+      <ul class="proj-rows">
+        {{range .RecentDone}}{{template "project-task-row" .}}{{end}}
+      </ul>
+      {{if .HasMoreDone}}<div class="proj-more"><a href="/tasks?tab=shipped&project={{.Summary.Project.ID}}">View all finished tasks</a></div>{{end}}
+    </section>
+    {{end}}
+  </div>
+
+  <aside class="proj-side">
+    <section class="card">
+      <div class="row between">
+        <h2 class="card-title">Progress</h2>
+        <span class="mono muted">{{.PercentDone}}%</span>
+      </div>
+      <span class="progress" role="progressbar" aria-label="Project progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{.PercentDone}}"><span style="width:{{pct .DoneCount .ActiveCount}}%"></span></span>
+      <dl class="proj-metrics">
+        <div><dt class="muted">Open</dt><dd class="mono">{{.OpenCount}}</dd></div>
+        <div><dt class="muted">Done</dt><dd class="mono">{{.DoneCount}}</dd></div>
+        {{if .LateCount}}<div><dt class="muted">Late</dt><dd class="mono late">{{.LateCount}}</dd></div>{{end}}
+        <div><dt class="muted">{{if $.User.IsLead}}Hours logged{{else}}Your hours{{end}}</dt><dd class="mono">{{duration .Summary.Minutes}}</dd></div>
+        {{if .ArchivedCount}}<div><dt class="muted">Archived</dt><dd class="mono">{{.ArchivedCount}}</dd></div>{{end}}
+      </dl>
+    </section>
+
+    <section class="card" id="project-details">
+      <h2 class="card-title">Details</h2>
+      <p class="proj-detail-line">
+        <span class="muted">Target date:</span>
+        {{if .Summary.Project.TargetDate}}<span class="mono{{if isTargetLate .Summary.Project.TargetDate .OpenCount}} late{{end}}"{{if $.User.IsLead}} data-proj-edit-trigger{{end}}>{{date .Summary.Project.TargetDate}}</span>{{else}}<span class="muted"{{if $.User.IsLead}} data-proj-edit-trigger{{end}}>Not set</span>{{end}}
+      </p>
+      {{if .Summary.Project.Description}}
+        <div class="prose proj-desc"{{if $.User.IsLead}} data-proj-edit-trigger{{end}}>{{markdown .Summary.Project.Description}}</div>
+      {{else}}
+        <p class="muted proj-desc"{{if $.User.IsLead}} data-proj-edit-trigger{{end}}>No description yet.</p>
+      {{end}}
+
+      {{if $.User.IsLead}}
+        {{if .Form.Error}}<p class="flash flash-error" role="alert">{{.Form.Error}}</p>{{end}}
+        <details class="proj-edit"{{if .Form.Editing}} open{{end}}>
+          <summary class="btn btn-sm btn-ghost">Edit details</summary>
+          <form class="stack proj-edit-form" method="post" action="/projects/{{.Summary.Project.ID}}">
+            <label class="field">Target date <input type="date" name="target_date" value="{{.Form.TargetDate}}"></label>
+            <label class="field">Description <textarea name="description" rows="4" maxlength="20000" placeholder="What this project is for">{{.Form.Description}}</textarea></label>
+            <div class="row end"><button class="btn btn-sm btn-primary">Save</button></div>
+          </form>
+        </details>
+      {{end}}
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Documents</h2>
+      {{if .Summary.Docs}}
+        <ul class="list">
+          {{range .Summary.Docs}}<li class="list-row"><a href="/docs/{{.ID}}">{{.Title}}</a></li>{{end}}
+        </ul>
+      {{else}}
+        <p class="muted">Write a task key like UP-1 in an UpDocs page to link it here.</p>
+      {{end}}
+    </section>
+  </aside>
+</div>
+{{end}}
+{{end}}

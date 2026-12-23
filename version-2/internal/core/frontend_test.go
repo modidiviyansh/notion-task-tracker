@@ -147,7 +147,8 @@ func TestRowsWrapBeforeSqueezing(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, rule := range []string{".list-row > .grow { flex-basis: 140px; }", ".list-row > form.grow { flex-basis: 240px; }",
-		"form.row > .key { white-space: normal; overflow-wrap: anywhere; min-width: 0; }"} {
+		"form.row > .key { white-space: normal; overflow-wrap: anywhere; min-width: 0; }",
+		".side .side-close { display: none; color: #f3efe6;"} {
 		if !strings.Contains(string(raw), rule) {
 			t.Errorf("app.css lost %q", rule)
 		}

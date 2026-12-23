@@ -116,8 +116,10 @@
 </dialog>
 <dialog class="dialog" id="upadd" aria-labelledby="upadd-title">
   <form method="post" action="/tasks/quick">
+    <input type="hidden" name="next" id="upadd-next">
     <p class="kicker">UpAdd</p>
     <h2 id="upadd-title">What's <em>up next?</em></h2>
+    <div id="upadd-status" aria-live="polite"></div>
     <input type="text" id="upadd-text" name="text" required maxlength="500" autocomplete="off"
       placeholder="Call the printer tomorrow p1 @name #project" aria-label="New task">
     <div id="upadd-preview" aria-live="polite"></div>

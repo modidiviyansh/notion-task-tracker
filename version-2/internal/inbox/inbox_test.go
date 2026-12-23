@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -253,4 +254,77 @@ func nullStr(s string) any {
 		return nil
 	}
 	return s
+}
+
+func TestInboxLinkMarksReadViaPost(t *testing.T) {
+	e := setup(t)
+	if res := e.Get(nil, "/static/inbox/inbox.js"); res.Code != http.StatusOK {
+		t.Fatalf("/static/inbox/inbox.js: %d", res.Code)
+	}
+	if body := e.Get(e.Member, "/inbox").Body.String(); !strings.Contains(body, "/static/inbox/inbox.js?v=") {
+		t.Error("inbox page lacks inbox.js")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	script := `
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+function target() {
+  const on = {};
+  return {
+    addEventListener(type, f) { (on[type] = on[type] || []).push(f); },
+    emit(type, e) { (on[type] || []).forEach((f) => f(e || {})); },
+  };
+}
+async function run() {
+  const calls = [];
+  let assigned = "";
+  const readForm = { getAttribute: (n) => (n === "action" ? "/inbox/7/read" : null), removed: false, remove() { this.removed = true; } };
+  const row = {
+    classList: { set: new Set(["is-unread"]), remove(c) { this.set.delete(c); } },
+    querySelector: (s) => (s.includes("/read") ? readForm : null),
+  };
+  const link = {
+    href: "https://updesk.example.com/leave",
+    closest: (s) => (s.includes("a[href]") ? link : s.includes(".inbox-row") ? row : null),
+  };
+  const badge = { textContent: "1", removed: false, remove() { this.removed = true; } };
+  const bell = {
+    classList: { remove() {} },
+    querySelector: () => badge,
+    setAttribute() {},
+  };
+  const doc = Object.assign(target(), {
+    querySelector: (s) => (s === ".toolbar .bell" ? bell : null),
+  });
+  vm.runInNewContext(fs.readFileSync("static/inbox.js", "utf8"), {
+    document: doc,
+    location: { assign(u) { assigned = u; } },
+    FormData: function () { return [["next", "/inbox"]]; },
+    URLSearchParams,
+    fetch: async (url, opts) => { calls.push({ url, method: opts.method, keepalive: opts.keepalive }); return { ok: true }; },
+  });
+  let prevented = false;
+  doc.emit("click", { button: 0, defaultPrevented: false, target: link, preventDefault() { prevented = true; } });
+  assert(prevented, "normal click awaits POST read before navigating");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepStrictEqual(calls, [{ url: "/inbox/7/read", method: "POST", keepalive: true }]);
+  assert.strictEqual(assigned, "https://updesk.example.com/leave");
+
+  // When panel already prevented navigation, row & bell update in place and POST still fires.
+  doc.emit("click", { button: 0, defaultPrevented: true, target: link, preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(calls.length, 2);
+  assert(!row.classList.set.has("is-unread"));
+  assert(readForm.removed);
+  assert(badge.removed);
+}
+run().catch((e) => { console.error(e); process.exit(1); });
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
 }

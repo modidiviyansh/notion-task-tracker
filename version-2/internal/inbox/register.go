@@ -13,7 +13,7 @@ import (
 	"updesk/internal/store"
 )
 
-//go:embed templates/*.html static/*.css
+//go:embed templates/*.html static/*
 var files embed.FS
 
 type handler struct {

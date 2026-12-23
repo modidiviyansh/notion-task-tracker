@@ -53,6 +53,9 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 		was = task.Title
 		value = strings.Join(strings.Fields(value), " ")
 		message = key + " title updated."
+		if undo {
+			message = key + " title change undone."
+		}
 		err = apply(store.Patch{Title: &value}, store.Patch{Title: &from})
 	case "body":
 		was = unix(task.Body)
@@ -73,6 +76,9 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 			}
 		}
 		message = key + " description updated."
+		if undo {
+			message = key + " description change undone."
+		}
 		err = apply(store.Patch{Body: &value}, store.Patch{Body: &from})
 		if err == nil && was != value && len(was)+len(value) > 1200 {
 			tok := f.saveBodyUndo(u.ID, id, was, value)

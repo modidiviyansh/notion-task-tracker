@@ -116,6 +116,21 @@ func TestPanelInlineFieldsSetAndUndo(t *testing.T) {
 		}
 	}
 
+	// Undoing title or description says it was undone, not "updated." again.
+	for _, c := range []struct {
+		field, val, want string
+	}{
+		{"title", "Temp title", "title change undone."},
+		{"body", "Temp body", "description change undone."},
+	} {
+		r1 := e.post(e.Member, path, url.Values{"field": {c.field}, "value": {c.val}}, 303)
+		r2 := e.post(e.Member, path, e.undo(e.Member, r1), 303)
+		msg := flash(r2)
+		if !strings.Contains(msg, c.want) || strings.Contains(msg, "updated.") {
+			t.Errorf("undo %s flash = %q, want %q", c.field, msg, c.want)
+		}
+	}
+
 	// Long descriptions (>1200 bytes) use bounded undo token, never overflow cookies, and cannot be redeemed by another user.
 	longBody := strings.Repeat("Long paragraph line.\n", 80)
 	res := e.post(e.Member, path, url.Values{"field": {"body"}, "value": {longBody}, "next": {"/tasks"}}, 303)
@@ -172,18 +187,20 @@ func TestPasteMultipleSubtasks(t *testing.T) {
 	parent := e.add(e.Member, store.NewTask{Title: "Annual day"})
 	path := "/tasks/" + id64(parent) + "/subtasks"
 
-	// Pasting several lines with blank lines and CRLF creates one subtask each.
-	pasted := "Buy paint\r\n\r\nSand the gate friday p2 @omar\n  Paint two coats  \n"
+	// Pasting several lines with blank lines, list/checkbox markers and CRLF creates one subtask each.
+	pasted := "- Buy paint\r\n\r\n2. Sand the gate friday p2 @omar\n  [ ] Paint two coats  \n- [ ] Clean brushes\n* Mask trim\n1) Check hinges\n-5 degrees\n"
 	res := e.post(e.Member, path, url.Values{"text": {pasted}}, 303)
 	if res.Header().Get("Location") != "/tasks/"+id64(parent)+"?add=1" {
 		t.Errorf("location = %q", res.Header().Get("Location"))
 	}
 	subs, err := e.s.Subtasks(context.Background(), e.Member, parent)
-	if err != nil || len(subs) != 3 {
+	if err != nil || len(subs) != 7 {
 		t.Fatalf("subtasks = %d %v", len(subs), err)
 	}
 	if subs[0].Title != "Buy paint" || subs[1].Title != "Sand the gate" || subs[1].DueDate != "2026-03-13" ||
-		subs[1].Priority != 2 || !subs[1].AssignedTo(e.Other.ID) || subs[2].Title != "Paint two coats" {
+		subs[1].Priority != 2 || !subs[1].AssignedTo(e.Other.ID) || subs[2].Title != "Paint two coats" ||
+		subs[3].Title != "Clean brushes" || subs[4].Title != "Mask trim" || subs[5].Title != "Check hinges" ||
+		subs[6].Title != "-5 degrees" {
 		t.Errorf("unexpected subtasks: %+v", subs)
 	}
 
@@ -192,14 +209,14 @@ func TestPasteMultipleSubtasks(t *testing.T) {
 	if res.Header().Get("Location") != "/board" {
 		t.Errorf("next redirect = %q", res.Header().Get("Location"))
 	}
-	if subs, _ := e.s.Subtasks(context.Background(), e.Member, parent); len(subs) != 5 {
-		t.Errorf("expected 5 subtasks, got %d", len(subs))
+	if subs, _ := e.s.Subtasks(context.Background(), e.Member, parent); len(subs) != 9 {
+		t.Errorf("expected 9 subtasks, got %d", len(subs))
 	}
 
 	// Any bad line in the batch saves nothing and keeps the pasted text.
 	badBody := e.post(e.Member, path, url.Values{"text": {"Good line\nBad line @ghost"}}, http.StatusBadRequest).Body.String()
 	has(t, badBody, "Line 2: Nobody on the team matches @ghost.", "Good line\nBad line @ghost")
-	if subs, _ := e.s.Subtasks(context.Background(), e.Member, parent); len(subs) != 5 {
+	if subs, _ := e.s.Subtasks(context.Background(), e.Member, parent); len(subs) != 9 {
 		t.Errorf("partial batch saved: %d", len(subs))
 	}
 
@@ -281,6 +298,16 @@ func TestUpAddPickersAndAnother(t *testing.T) {
 	}
 	has(t, flash(res), "Added UP-1", "5 Apr", "Omar Other")
 
+	// Preview reflects picker overrides just like save does.
+	preview := e.page(e.Member, "/tasks/preview?"+url.Values{
+		"text":     {"Call printer tomorrow p4 @asha"},
+		"due":      {"2026-04-05"},
+		"priority": {"1"},
+		"assignee": {id64(e.Other.ID)},
+	}.Encode(), 200)
+	has(t, preview, "Call printer", "Sun 5 Apr", "P1 Urgent", "Omar Other")
+	lacks(t, preview, "Asha Admin", "P4 Low")
+
 	// Submitting without another=1 strips upadd=1 from the Referer.
 	r = e.Request(e.Member, "POST", "/tasks/quick", strings.NewReader(url.Values{
 		"text":     {"Second task"},
@@ -311,6 +338,18 @@ func TestUpAddPickersAndAnother(t *testing.T) {
 	}
 	if e.count("tasks") != 2 {
 		t.Errorf("refused UpAdd saved tasks: %d", e.count("tasks"))
+	}
+
+	// Explicit next overrides panel Referer so UpAdd stays on the list.
+	r = e.Request(e.Member, "POST", "/tasks/quick", strings.NewReader(url.Values{
+		"text": {"Stay on list"},
+		"next": {"/tasks?tab=focus"},
+	}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Referer", coretest.BaseURL+"/tasks/1")
+	res = e.Serve(r)
+	if res.Code != 303 || res.Header().Get("Location") != "/tasks?tab=focus" {
+		t.Fatalf("explicit next with panel referer: %d %q", res.Code, res.Header().Get("Location"))
 	}
 
 	// Signed out and cross-origin are blocked as before.

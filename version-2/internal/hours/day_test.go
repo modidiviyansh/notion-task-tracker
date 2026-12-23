@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -516,4 +517,96 @@ func TestDailyPermissions(t *testing.T) {
 		"task_hours_" + strconv.FormatInt(shared, 10): {""},
 		"task_hours_" + strconv.FormatInt(myTask, 10): {"0:30"},
 	}, "ok")
+}
+
+func TestDailySheetScript(t *testing.T) {
+	e := setup(t)
+	if res := e.Get(nil, "/static/hours/hours.js"); res.Code != http.StatusOK {
+		t.Fatalf("/static/hours/hours.js: %d", res.Code)
+	}
+	if body := e.page(e.Member, "/hours"); !strings.Contains(body, "/static/hours/hours.js?v=") {
+		t.Error("daily hours page lacks hours.js")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	script := `
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+function target() {
+  const on = {};
+  return {
+    addEventListener(type, f) { (on[type] = on[type] || []).push(f); },
+    emit(type, e) { (on[type] || []).forEach((f) => f(e || {})); },
+  };
+}
+async function run(saveStatus) {
+  let fetches = 0, submitted = 0, alerted = "";
+  const input = { type: "text", name: "task_hours_1", value: "2", defaultValue: "" };
+  const sheet = {
+    method: "post",
+    getAttribute: (n) => (n === "action" ? "/hours/day" : null),
+    querySelectorAll: () => [input],
+    querySelector: () => null,
+    submit() {},
+  };
+  const addForm = {
+    method: "post",
+    getAttribute: (n) => (n === "action" ? "/hours" : null),
+    submit() { submitted++; },
+  };
+  const box = { textContent: "", setAttribute() {} };
+  const main = {
+    querySelector: (s) => (s === "[data-hours-sheet-error]" ? box : null),
+    prepend() {},
+  };
+  const doc = Object.assign(target(), {
+    querySelector: (s) => (s === "form.hours-sheet" ? sheet : null),
+    getElementById: (id) => (id === "main" ? main : null),
+    createElement: () => box,
+  });
+  const win = Object.assign(target(), {
+    confirm: () => true,
+    DOMParser: function () {
+      this.parseFromString = () => ({ querySelector: () => ({ textContent: "Bad hours" }) });
+    },
+    fetch: true,
+    scrollTo() {},
+  });
+  vm.runInNewContext(fs.readFileSync("static/hours.js", "utf8"), {
+    document: doc,
+    window: win,
+    DOMParser: win.DOMParser,
+    FormData: function () { return [["day", "2026-01-14"]]; },
+    URLSearchParams,
+    fetch: async () => { fetches++; return { ok: saveStatus < 400, status: saveStatus, text: async () => "<main></main>" }; },
+  });
+  const unload = { defaultPrevented: false, returnValue: undefined, preventDefault() { this.defaultPrevented = true; } };
+  win.emit("beforeunload", unload);
+  assert(unload.defaultPrevented, "beforeunload must warn when sheet has unsaved edits");
+
+  let prevented = false, stopped = false;
+  doc.emit("submit", {
+    target: addForm, submitter: null, defaultPrevented: false,
+    preventDefault() { prevented = true; }, stopPropagation() { stopped = true; },
+  });
+  assert(prevented && stopped, "dirty sheet intercepts Add");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(fetches, 1, "sheet must be saved first");
+  if (saveStatus < 400) {
+    assert.strictEqual(submitted, 1, "Add runs after sheet saves");
+  } else {
+    assert.strictEqual(submitted, 0, "Add must not run when sheet save fails");
+    assert.strictEqual(box.textContent, "Bad hours", "clear error must be shown");
+  }
+  alerted = box.textContent;
+  return alerted;
+}
+run(200).then(() => run(400)).catch((e) => { console.error(e); process.exit(1); });
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
 }

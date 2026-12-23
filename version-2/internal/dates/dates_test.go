@@ -207,8 +207,8 @@ func TestParse(t *testing.T) {
 		plain("--verbose mode"),
 		{in: "tomorrow - call Mira", title: "call Mira", due: "2026-12-23"},
 
-		// A tag between "for" and the date is what "for" refers to.
-		{in: "Prepare deck for @mira tomorrow", title: "Prepare deck for", due: "2026-12-23", people: "mira"},
+		// No dangling "for" before "@name" even when a date follows.
+		{in: "Prepare deck for @mira tomorrow", title: "Prepare deck", due: "2026-12-23", people: "mira"},
 	}
 	if len(cases) < 60 {
 		t.Fatalf("only %d cases", len(cases))
@@ -308,6 +308,11 @@ func TestParseWave2(t *testing.T) {
 		{in: "Fix login ASAP!", title: "Fix login", priority: 1},
 		{in: "Fix login asap @mira", title: "Fix login", priority: 1, people: "mira"},
 		{in: "Fix login tomorrow urgent", title: "Fix login", due: "2026-12-24", priority: 1},
+		{in: "Report next week urgent", title: "Report", due: "2026-12-28", priority: 1},
+		{in: "fri asap", title: "", due: "2026-12-25", priority: 1},
+		{in: "monday urgent", title: "", due: "2026-12-28", priority: 1},
+		{in: "end of month urgent", title: "", due: "2026-12-31", priority: 1},
+		{in: "this weekend asap", title: "", due: "2026-12-26", priority: 1},
 		{in: "Fix bug urgent p2", title: "Fix bug urgent", priority: 2},
 
 		// "for @name" leaves no dangling "for".
@@ -315,6 +320,7 @@ func TestParseWave2(t *testing.T) {
 		{in: "Prepare deck for @mira #website p1", title: "Prepare deck", people: "mira", project: "website", priority: 1},
 		{in: "Prepare deck for @mira @omar", title: "Prepare deck", people: "mira omar"},
 		{in: "Prepare deck tomorrow for @mira", title: "Prepare deck", due: "2026-12-24", people: "mira"},
+		{in: "Buy chairs for @name by friday", title: "Buy chairs", due: "2026-12-25", people: "name"},
 		{in: "Account for @mira expenses", title: "Account for expenses", people: "mira"},
 
 		// Ordinary titles that must not be changed (false positives).

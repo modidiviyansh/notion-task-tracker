@@ -166,7 +166,7 @@ func TestFeatureViews(t *testing.T) {
 	if strings.Contains(body, "UpTeam") || !strings.Contains(env.Get(env.Admin, "/a").Body.String(), "UpTeam") {
 		t.Error("UpTeam belongs to admins only")
 	}
-	if strings.Contains(body, "onclick=") || strings.Count(body, "<script") != 2 {
+	if strings.Contains(body, "onclick=") || strings.Count(body, "<script") != strings.Count(body, "<script src=") {
 		t.Error("only external scripts are allowed")
 	}
 	if got := env.Get(nil, "/frag").Body.String(); got != "<li>&lt;i&gt;</li>" {

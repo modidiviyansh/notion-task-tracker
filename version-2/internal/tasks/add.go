@@ -189,15 +189,16 @@ func (f *feature) choices(ctx context.Context, chosen []int64, keepProject int64
 }
 
 type newData struct {
-	Form     taskForm
-	Projects []store.Project
-	People   []option
-	Parent   *store.Task
-	Problems []string
+	Form         taskForm
+	WasAssignees string
+	Projects     []store.Project
+	People       []option
+	Parent       *store.Task
+	Problems     []string
 }
 
 func (f *feature) renderNew(w http.ResponseWriter, r *http.Request, u *core.User, form taskForm, problems []string) {
-	d := newData{Form: form, Problems: problems}
+	d := newData{Form: form, WasAssignees: joinIDs(form.Assignees), Problems: problems}
 	var err error
 	if form.ParentID != 0 {
 		parent, err := f.store.Get(r.Context(), u, form.ParentID)
@@ -249,10 +250,42 @@ func priorityOf(s string) int {
 
 func (f *feature) create(w http.ResponseWriter, r *http.Request, u *core.User) {
 	p := r.PostForm
+	rawTitle := p.Get("title")
 	form := taskForm{
-		Title: p.Get("title"), Body: p.Get("body"), Status: p.Get("status"), Due: p.Get("due"),
+		Title: rawTitle, Body: p.Get("body"), Status: p.Get("status"), Due: p.Get("due"),
 		Priority: priorityOf(p.Get("priority")), ProjectID: number(p.Get("project")),
 		ParentID: number(p.Get("parent")), Assignees: postedIDs(p["assignee"]), Today: p.Get("today") != "",
+	}
+	if len(rawTitle) > maxLine {
+		f.renderNew(w, r, u, form, []string{"That title is too long."})
+		return
+	}
+	d, err := f.resolve(r.Context(), rawTitle)
+	if err != nil {
+		f.fail(w, r, u, err)
+		return
+	}
+	form.Title = d.Title
+	if form.Due == "" {
+		form.Due = d.Due
+	}
+	if form.Priority == 0 {
+		form.Priority = d.Priority
+	}
+	if form.ProjectID == 0 {
+		form.ProjectID = d.ProjectID
+	}
+	if p.Has("was_assignees") {
+		seen := postedIDs(strings.Split(p.Get("was_assignees"), ","))
+		if slices.Equal(form.Assignees, seen) && d.Assignees != nil {
+			form.Assignees = d.Assignees
+		}
+	} else if len(form.Assignees) == 0 && d.Assignees != nil {
+		form.Assignees = d.Assignees
+	}
+	if problems := d.problems(); len(problems) > 0 {
+		f.renderNew(w, r, u, form, problems)
+		return
 	}
 	id, err := f.store.Create(r.Context(), u, store.NewTask{
 		Title: form.Title, Body: form.Body, Status: form.Status, Priority: form.Priority, DueDate: form.Due,
@@ -278,35 +311,48 @@ func (f *feature) create(w http.ResponseWriter, r *http.Request, u *core.User) {
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-// addLine saves a typed line. When a name, project or title will not do, nothing
-// is saved: the full form comes back filled in. ok says a task was made.
-func (f *feature) addLine(w http.ResponseWriter, r *http.Request, u *core.User, line string, parent int64) (id int64, d draft, ok bool) {
+func (f *feature) resolveLine(w http.ResponseWriter, r *http.Request, u *core.User, line string) (draft, bool) {
 	if len(line) > maxLine {
 		f.app.BadRequest(w, r, u, "That line is too long. Add a short title, then write the rest in the description.")
-		return
+		return draft{}, false
 	}
 	d, err := f.resolve(r.Context(), line)
 	if err != nil {
 		f.fail(w, r, u, err)
-		return
+		return draft{}, false
 	}
+	return d, true
+}
+
+func (f *feature) createDraft(w http.ResponseWriter, r *http.Request, u *core.User, d draft, parent int64) (int64, bool) {
 	form := d.form(u, parent)
 	form.Today = r.PostFormValue("today") != ""
 	if problems := d.problems(); len(problems) > 0 {
 		f.renderNew(w, r, u, form, problems)
-		return
+		return 0, false
 	}
-	id, err = f.store.Create(r.Context(), u, d.newTask(parent))
+	id, err := f.store.Create(r.Context(), u, d.newTask(parent))
 	var in store.InputError
 	switch {
 	case errors.As(err, &in):
 		f.renderNew(w, r, u, form, []string{string(in)})
+		return 0, false
 	case err != nil:
 		f.fail(w, r, u, err)
-	default:
-		ok = true
+		return 0, false
 	}
-	return
+	return id, true
+}
+
+// addLine saves a typed line. When a name, project or title will not do, nothing
+// is saved: the full form comes back filled in. ok says a task was made.
+func (f *feature) addLine(w http.ResponseWriter, r *http.Request, u *core.User, line string, parent int64) (id int64, d draft, ok bool) {
+	d, ok = f.resolveLine(w, r, u, line)
+	if !ok {
+		return 0, d, false
+	}
+	id, ok = f.createDraft(w, r, u, d, parent)
+	return id, d, ok
 }
 
 // pickForToday puts a task just added on u's day. When it cannot, it answers the
@@ -319,10 +365,48 @@ func (f *feature) pickForToday(w http.ResponseWriter, r *http.Request, u *core.U
 	return true
 }
 
+// applyPickers overlays UpAdd's explicit pickers onto the parsed draft so a
+// chosen picker value always wins over what the text says.
+func (f *feature) applyPickers(w http.ResponseWriter, r *http.Request, u *core.User, d *draft) bool {
+	if due := strings.TrimSpace(r.PostFormValue("due")); due != "" {
+		d.Due = due
+	}
+	if pri := strings.TrimSpace(r.PostFormValue("priority")); pri != "" {
+		d.Priority = priorityOf(pri)
+	}
+	if who := strings.TrimSpace(r.PostFormValue("assignee")); who != "" {
+		id := number(who)
+		switch {
+		case id == 0 && who != "0":
+			d.Problems = append(d.Problems, "That person is not on the team.")
+		case id == 0:
+			d.Assignees = []int64{}
+			d.People = nil
+		default:
+			person, err := f.store.UserByID(r.Context(), id)
+			switch {
+			case errors.Is(err, store.ErrNotFound) || err == nil && !person.Active:
+				d.Problems = append(d.Problems, "That person is not on the team.")
+			case err != nil:
+				f.fail(w, r, u, err)
+				return false
+			default:
+				d.Assignees = []int64{person.ID}
+				d.People = []string{person.Name}
+			}
+		}
+	}
+	return true
+}
+
 // quick is UpAdd and My day's "add a task for today" (today=1): it saves the line
 // and returns to the page it was typed on.
 func (f *feature) quick(w http.ResponseWriter, r *http.Request, u *core.User) {
-	id, d, ok := f.addLine(w, r, u, r.PostFormValue("text"), 0)
+	d, ok := f.resolveLine(w, r, u, r.PostFormValue("text"))
+	if !ok || !f.applyPickers(w, r, u, &d) {
+		return
+	}
+	id, ok := f.createDraft(w, r, u, d, 0)
 	if !ok || r.PostFormValue("today") != "" && !f.pickForToday(w, r, u, id) {
 		return
 	}
@@ -338,7 +422,23 @@ func (f *feature) quick(w http.ResponseWriter, r *http.Request, u *core.User) {
 	if to == "" {
 		to = taskPath(id)
 	}
+	to = withQueryFlag(to, "upadd", r.PostFormValue("another") == "1")
 	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+func withQueryFlag(rawURL, key string, on bool) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	q := u.Query()
+	if on {
+		q.Set(key, "1")
+	} else {
+		q.Del(key)
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // cameFrom is the page of this site that sent the request, or "".

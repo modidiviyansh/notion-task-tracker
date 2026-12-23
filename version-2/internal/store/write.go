@@ -171,20 +171,17 @@ func addAssignees(ctx context.Context, tx *sql.Tx, task int64, people, keep []in
 	return nil
 }
 
-// Create adds a task and returns its id.
-func (s *Store) Create(ctx context.Context, u *core.User, n NewTask) (int64, error) {
-	if !writer(u) {
-		return 0, ErrForbidden
-	}
+// prepareTask validates and normalizes a NewTask before opening a transaction.
+func prepareTask(u *core.User, n NewTask) (NewTask, []int64, error) {
 	var err error
 	if n.Title, err = checkTitle(n.Title); err != nil {
-		return 0, err
+		return n, nil, err
 	}
 	if strings.TrimSpace(n.Body) == "" {
 		n.Body = BodyTemplate
 	}
 	if n.Body, err = checkBody(n.Body); err != nil {
-		return 0, err
+		return n, nil, err
 	}
 	if n.Status == "" {
 		n.Status = "todo"
@@ -193,67 +190,110 @@ func (s *Store) Create(ctx context.Context, u *core.User, n NewTask) (int64, err
 		n.Source = "web"
 	}
 	if n.Source != "web" && n.Source != "claude" {
-		return 0, InputError("Unknown source.")
+		return n, nil, InputError("Unknown source.")
 	}
 	if err := checkStatus(n.Status); err != nil {
-		return 0, err
+		return n, nil, err
 	}
 	if err := checkPriority(n.Priority); err != nil {
-		return 0, err
+		return n, nil, err
 	}
 	if err := checkDue(n.DueDate); err != nil {
-		return 0, err
+		return n, nil, err
 	}
 	people := []int64{u.ID}
 	if n.Assignees != nil {
 		people = tidy(n.Assignees)
 	}
+	return n, people, nil
+}
 
-	var id int64
-	err = s.app.Tx(ctx, func(tx *sql.Tx) error {
-		now := s.app.Now()
-		var parentProject int64
-		if n.ParentID != 0 {
-			var err error
-			if parentProject, err = checkParent(ctx, tx, u, n.ParentID); err != nil {
-				return err
-			}
+func insertTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now time.Time, n NewTask, people []int64) (int64, error) {
+	var parentProject int64
+	if n.ParentID != 0 {
+		var err error
+		if parentProject, err = checkParent(ctx, tx, u, n.ParentID); err != nil {
+			return 0, err
 		}
-		if n.DedupeWithin > 0 {
-			err := tx.QueryRowContext(ctx, `SELECT id FROM tasks WHERE created_by = ? AND created_at >= ?
-				AND title = ? AND COALESCE(parent_id,0) = ? ORDER BY id DESC LIMIT 1`,
-				u.ID, core.Stamp(now.Add(-n.DedupeWithin)), n.Title, n.ParentID).Scan(&id)
-			if !errors.Is(err, sql.ErrNoRows) {
-				return err // found (nil) or failed
-			}
+	}
+	if n.DedupeWithin > 0 {
+		var id int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM tasks WHERE created_by = ? AND created_at >= ?
+			AND title = ? AND COALESCE(parent_id,0) = ? ORDER BY id DESC LIMIT 1`,
+			u.ID, core.Stamp(now.Add(-n.DedupeWithin)), n.Title, n.ParentID).Scan(&id)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return id, err // found (nil) or failed
 		}
-		project := n.ProjectID
-		if project == 0 {
-			project = parentProject
-		} else if err := checkProject(ctx, tx, project); err != nil {
-			return err
-		}
-		completed := ""
-		if n.Status == "done" {
-			completed = core.Stamp(now)
-		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO tasks (project_id, parent_id, title, body, status, priority,
-				due_date, completed_at, created_by, updated_by, created_at, updated_at, source)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			null(project), null(n.ParentID), n.Title, n.Body, n.Status, n.Priority, null(n.DueDate),
-			null(completed), u.ID, u.ID, core.Stamp(now), core.Stamp(now), n.Source)
-		if err != nil {
-			return err
-		}
-		if id, err = res.LastInsertId(); err != nil {
-			return err
-		}
-		return addAssignees(ctx, tx, id, people, nil)
-	})
+	}
+	project := n.ProjectID
+	if project == 0 {
+		project = parentProject
+	} else if err := checkProject(ctx, tx, project); err != nil {
+		return 0, err
+	}
+	completed := ""
+	if n.Status == "done" {
+		completed = core.Stamp(now)
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (project_id, parent_id, title, body, status, priority,
+			due_date, completed_at, created_by, updated_by, created_at, updated_at, source)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		null(project), null(n.ParentID), n.Title, n.Body, n.Status, n.Priority, null(n.DueDate),
+		null(completed), u.ID, u.ID, core.Stamp(now), core.Stamp(now), n.Source)
 	if err != nil {
 		return 0, err
 	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if err := addAssignees(ctx, tx, id, people, nil); err != nil {
+		return 0, err
+	}
 	return id, nil
+}
+
+// Create adds a task and returns its id.
+func (s *Store) Create(ctx context.Context, u *core.User, n NewTask) (int64, error) {
+	ids, err := s.CreateMany(ctx, u, []NewTask{n})
+	if err != nil {
+		return 0, err
+	}
+	return ids[0], nil
+}
+
+// CreateMany adds several tasks atomically in one transaction and returns their ids.
+func (s *Store) CreateMany(ctx context.Context, u *core.User, items []NewTask) ([]int64, error) {
+	if !writer(u) {
+		return nil, ErrForbidden
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	prepared := make([]NewTask, len(items))
+	people := make([][]int64, len(items))
+	for i, n := range items {
+		var err error
+		if prepared[i], people[i], err = prepareTask(u, n); err != nil {
+			return nil, err
+		}
+	}
+	ids := make([]int64, len(items))
+	err := s.app.Tx(ctx, func(tx *sql.Tx) error {
+		now := s.app.Now()
+		for i := range prepared {
+			id, err := insertTaskTx(ctx, tx, u, now, prepared[i], people[i])
+			if err != nil {
+				return err
+			}
+			ids[i] = id
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 // SetStatus moves a task, as on the board.
@@ -286,8 +326,9 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 			return err
 		}
 		if was := p.IfStill; was != nil {
-			if was.Status != nil && *was.Status != status || was.Priority != nil && *was.Priority != priority ||
-				was.DueDate != nil && *was.DueDate != due {
+			if was.Title != nil && *was.Title != title || was.Body != nil && *was.Body != body ||
+				was.Status != nil && *was.Status != status || was.Priority != nil && *was.Priority != priority ||
+				was.DueDate != nil && *was.DueDate != due || was.ProjectID != nil && *was.ProjectID != project {
 				return ErrChanged
 			}
 			if was.Owner != nil {
@@ -297,6 +338,16 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 					return err
 				}
 				if !still {
+					return ErrChanged
+				}
+			}
+			if was.Assignees != nil {
+				current, err := collect(ctx, tx, scanID,
+					`SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id`, id)
+				if err != nil {
+					return err
+				}
+				if !slices.Equal(tidy(*was.Assignees), current) {
 					return ErrChanged
 				}
 			}

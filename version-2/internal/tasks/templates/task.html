@@ -69,7 +69,7 @@
       </li>{{end}}
     </ul>{{end}}
     <form class="row add-sub" method="post" action="/tasks/{{.Task.ID}}/subtasks" data-guard data-quick>
-      <input class="grow" type="text" name="text" required maxlength="500" autocomplete="off" placeholder="Add a subtask: title, friday, p2, @name" aria-label="New subtask"{{if .AddSub}} autofocus{{end}}>
+      <textarea class="grow sub-input" name="text" rows="1" required maxlength="10000" autocomplete="off" placeholder="Add a subtask (paste lines for several)" aria-label="New subtask"{{if .AddSub}} autofocus{{end}}>{{.SubText}}</textarea>
       <button class="btn">Add</button>
     </form>
   </section>

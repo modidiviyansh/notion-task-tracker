@@ -17,8 +17,8 @@
 
   document.addEventListener("keydown", function (e) {
     if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-    // An open dialog or menu handles its own keys.
-    if (document.querySelector("dialog[open]")) return;
+    // An open dialog, menu or side panel handles its own keys.
+    if (document.querySelector("dialog[open]") || document.body.classList.contains("has-panel")) return;
     try {
       if (document.querySelector(":popover-open")) return;
     } catch (err) { /* no popover support */ }
@@ -48,6 +48,21 @@
 
   wire();
   document.addEventListener("updesk:swap", wire); // a swapped page has a new board
+
+  // Enter submits the subtask box; Shift+Enter adds another line.
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    var el = e.target;
+    if (!el.matches || !el.matches("#main .add-sub textarea") || !el.form) return;
+    e.preventDefault();
+    el.form.requestSubmit();
+  });
+  document.addEventListener("input", function (e) {
+    var el = e.target;
+    if (!el.matches || !el.matches("#main .sub-input")) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 180) + "px";
+  });
 
   function wire() {
     var board = document.querySelector(".board");

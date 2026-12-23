@@ -106,7 +106,8 @@ func TestSetFromAListAndUndo(t *testing.T) {
 	// Refusals change nothing and say why.
 	before := state()
 	for field, value := range map[string]string{
-		"status": "lost", "priority": "9", "due": "friday", "assignee": "999", "today": "maybe", "title": "x", "": "",
+		"status": "lost", "priority": "9", "due": "friday", "assignee": "999", "today": "maybe", "unknown": "x", "": "",
+		"title": "   ", "project": "999",
 	} {
 		res := e.post(e.Member, path, set(field, value), 303)
 		if got := flash(res); !strings.HasPrefix(got, "error\n") {

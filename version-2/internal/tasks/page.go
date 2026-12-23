@@ -14,7 +14,10 @@ import (
 	"updesk/internal/store"
 )
 
-const hoursShown = 20
+const (
+	hoursShown      = 20
+	maxSubtaskBatch = 50
+)
 
 type hourEntry struct {
 	TaskID            int64
@@ -36,6 +39,8 @@ type original struct {
 }
 
 type taskData struct {
+	User     *core.User
+	Next     string
 	Task     store.Task
 	Form     taskForm
 	Was      original
@@ -45,7 +50,8 @@ type taskData struct {
 	Warning  string
 
 	Subtasks []store.Task
-	AddSub   bool // put the cursor in the add-subtask box
+	AddSub   bool   // put the cursor in the add-subtask box
+	SubText  string // kept when a pasted batch is rejected
 	Percent  int
 
 	Comments     []store.Comment
@@ -56,6 +62,14 @@ type taskData struct {
 
 	Links []store.Link
 	Docs  []docRef
+}
+
+// Owner is the id of the single owner, or 0.
+func (d taskData) Owner() int64 {
+	if len(d.Task.Assignees) == 1 {
+		return d.Task.Assignees[0].ID
+	}
+	return 0
 }
 
 func unix(s string) string {
@@ -108,7 +122,12 @@ func (f *feature) show(w http.ResponseWriter, r *http.Request, u *core.User) {
 // renderTask fills in everything around the form. task has passed store.Get.
 func (f *feature) renderTask(w http.ResponseWriter, r *http.Request, u *core.User, task store.Task, d taskData, status int) {
 	ctx := r.Context()
+	d.User = u
 	d.Task = task
+	d.Next = taskPath(task.ID)
+	if next := r.URL.Query().Get("next"); next != "" {
+		d.Next = core.SafeNext(next)
+	}
 	var err error
 	if d.Projects, d.People, err = f.choices(ctx, d.Form.Assignees, task.ProjectID, task.Assignees); err != nil {
 		f.fail(w, r, u, err)
@@ -150,6 +169,10 @@ func (f *feature) renderTask(w http.ResponseWriter, r *http.Request, u *core.Use
 	}
 	if d.Docs, err = f.docs(ctx, task.ID); err != nil {
 		f.fail(w, r, u, err)
+		return
+	}
+	if r.URL.Query().Get("panel") == "1" {
+		f.views.Fragment(w, r, "task-panel", d)
 		return
 	}
 	f.views.Render(w, r, u, "task.html", core.Page{
@@ -300,9 +323,11 @@ func (f *feature) update(w http.ResponseWriter, r *http.Request, u *core.User) {
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-// addSubtask is the add-in-place box; it reads the same words as UpAdd.
+// addSubtask is the add-in-place box; it reads the same words as UpAdd, and
+// creates one subtask per non-empty pasted line.
 func (f *feature) addSubtask(w http.ResponseWriter, r *http.Request, u *core.User) {
-	parent, err := f.store.Get(r.Context(), u, pathID(r))
+	ctx := r.Context()
+	parent, err := f.store.Get(ctx, u, pathID(r))
 	if err != nil {
 		f.fail(w, r, u, err)
 		return
@@ -311,16 +336,87 @@ func (f *feature) addSubtask(w http.ResponseWriter, r *http.Request, u *core.Use
 		f.app.BadRequest(w, r, u, "Subtasks go one level deep only.")
 		return
 	}
-	if _, _, ok := f.addLine(w, r, u, r.PostFormValue("text"), parent.ID); ok {
-		// No #fragment: a browser ignores autofocus on an address that has one.
-		http.Redirect(w, r, taskPath(parent.ID)+"?add=1", http.StatusSeeOther)
+	raw := r.PostFormValue("text")
+	next := r.PostFormValue("next")
+	var lines []string
+	for _, s := range strings.Split(unix(raw), "\n") {
+		if s = strings.TrimSpace(s); s != "" {
+			lines = append(lines, s)
+		}
 	}
+	if len(lines) <= 1 && next == "" {
+		line := ""
+		if len(lines) == 1 {
+			line = lines[0]
+		}
+		if _, _, ok := f.addLine(w, r, u, line, parent.ID); ok {
+			// No #fragment: a browser ignores autofocus on an address that has one.
+			http.Redirect(w, r, taskPath(parent.ID)+"?add=1", http.StatusSeeOther)
+		}
+		return
+	}
+	reject := func(msg string) {
+		if next != "" {
+			f.app.Flash(w, "error", msg)
+			http.Redirect(w, r, core.SafeNext(next), http.StatusSeeOther)
+			return
+		}
+		f.renderTask(w, r, u, parent, taskData{
+			Form: formOf(parent), Was: originalOf(parent), SubText: raw, AddSub: true, Warning: msg,
+		}, http.StatusBadRequest)
+	}
+	if len(lines) == 0 {
+		reject("Give the task a title.")
+		return
+	}
+	if len(lines) > maxSubtaskBatch {
+		reject("Paste at most 50 subtasks at a time.")
+		return
+	}
+	var items []store.NewTask
+	var problems []string
+	for i, line := range lines {
+		if len(line) > maxLine {
+			problems = append(problems, "Line "+strconv.Itoa(i+1)+": that line is too long.")
+			continue
+		}
+		d, err := f.resolve(ctx, line)
+		if err != nil {
+			f.fail(w, r, u, err)
+			return
+		}
+		if ps := d.problems(); len(ps) > 0 {
+			prefix := ""
+			if len(lines) > 1 {
+				prefix = "Line " + strconv.Itoa(i+1) + ": "
+			}
+			for _, p := range ps {
+				problems = append(problems, prefix+p)
+			}
+			continue
+		}
+		items = append(items, d.newTask(parent.ID))
+	}
+	if len(problems) > 0 {
+		reject(strings.Join(problems, " "))
+		return
+	}
+	if _, err := f.store.CreateMany(ctx, u, items); err != nil {
+		var in store.InputError
+		if errors.As(err, &in) {
+			reject(string(in))
+			return
+		}
+		f.fail(w, r, u, err)
+		return
+	}
+	http.Redirect(w, r, returnTo(r, taskPath(parent.ID)+"?add=1"), http.StatusSeeOther)
 }
 
 func (f *feature) addComment(w http.ResponseWriter, r *http.Request, u *core.User) {
 	id := pathID(r)
 	_, err := f.store.AddComment(r.Context(), u, id, r.PostFormValue("body"))
-	f.done(w, r, u, taskPath(id)+"#comments", err)
+	f.done(w, r, u, returnTo(r, taskPath(id)+"#comments"), err)
 }
 
 func (f *feature) remove(w http.ResponseWriter, r *http.Request, u *core.User) {

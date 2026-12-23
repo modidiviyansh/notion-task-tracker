@@ -486,3 +486,59 @@ func TestImport(t *testing.T) {
 		t.Errorf("a failed import left something behind: %v", got)
 	}
 }
+
+func TestCreateManyAndIfStillFields(t *testing.T) {
+	f := setup(t)
+	parent := f.create(f.Member, NewTask{Title: "Parent"})
+	ids, err := f.s.CreateMany(ctx, f.Member, []NewTask{
+		{Title: "First", ParentID: parent},
+		{Title: "Second", ParentID: parent},
+	})
+	if err != nil || len(ids) != 2 {
+		t.Fatalf("CreateMany = %v %v", ids, err)
+	}
+	subs, err := f.s.Subtasks(ctx, f.Member, parent)
+	if err != nil || len(subs) != 2 {
+		t.Fatalf("subtasks = %v %v", subs, err)
+	}
+
+	// Failure in any item rolls back the entire batch.
+	var bad InputError
+	if _, err := f.s.CreateMany(ctx, f.Member, []NewTask{
+		{Title: "Third", ParentID: parent},
+		{Title: "Fourth", ParentID: parent, Assignees: []int64{999}},
+	}); !errors.As(err, &bad) {
+		t.Fatalf("expected InputError, got %v", err)
+	}
+	if subs, _ := f.s.Subtasks(ctx, f.Member, parent); len(subs) != 2 {
+		t.Errorf("partial batch saved: %d", len(subs))
+	}
+
+	// IfStill guards Title, Body, ProjectID and Assignees.
+	p1 := f.AddProject("One")
+	if err := f.s.Update(ctx, f.Member, parent, Patch{
+		Title: new("Parent 2"), Body: new("New body"), ProjectID: &p1, Assignees: &[]int64{f.Member.ID, f.Other.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for name, still := range map[string]Patch{
+		"title":     {Title: new("Stale")},
+		"body":      {Body: new("Stale")},
+		"project":   {ProjectID: new(int64(0))},
+		"assignees": {Assignees: &[]int64{f.Member.ID}},
+	} {
+		err := f.s.Update(ctx, f.Member, parent, Patch{Title: new("Reverted"), IfStill: &still})
+		if !errors.Is(err, ErrChanged) {
+			t.Errorf("%s IfStill: got %v, want ErrChanged", name, err)
+		}
+	}
+	if err := f.s.Update(ctx, f.Member, parent, Patch{
+		Title: new("Parent"),
+		IfStill: &Patch{
+			Title: new("Parent 2"), Body: new("New body"), ProjectID: &p1,
+			Assignees: &[]int64{f.Other.ID, f.Member.ID},
+		},
+	}); err != nil {
+		t.Errorf("matching IfStill failed: %v", err)
+	}
+}

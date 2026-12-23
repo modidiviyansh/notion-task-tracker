@@ -15,7 +15,8 @@
 <form class="card stack task-new" method="post" action="/tasks" data-guard>
   {{if .Parent}}<input type="hidden" name="parent" value="{{.Parent.ID}}">{{end}}
   {{if .Form.Today}}<input type="hidden" name="today" value="1">{{end}}
-  <label class="field">Title <input type="text" name="title" value="{{.Form.Title}}" required maxlength="1000" autocomplete="off" autofocus></label>
+  <input type="hidden" name="was_assignees" value="{{.WasAssignees}}">
+  <label class="field">Title <input type="text" name="title" value="{{.Form.Title}}" required maxlength="1000" autocomplete="off" autofocus><span class="hint">Dates, p1–p4, @person and #project work here too.</span></label>
   <div class="fields">
     <label class="field">Status
       <select name="status">{{range statuses}}<option value="{{.}}"{{if eq . $.Data.Form.Status}} selected{{end}}>{{status .}}</option>{{end}}</select>

@@ -364,10 +364,11 @@
 
   function formKey(form) {
     if (!form) return "";
+    var action = (form.getAttribute && form.getAttribute("action")) || "";
     var field = form.querySelector && form.querySelector('input[name="field"]');
-    var taskId = form.querySelector && form.querySelector('input[name="task_id"]');
+    var taskId = action === "/hours" && form.querySelector && form.querySelector('input[name="task_id"]');
     return [
-      (form.getAttribute && form.getAttribute("action")) || "",
+      action,
       field ? field.value : "",
       taskId ? taskId.value : ""
     ].join("|");

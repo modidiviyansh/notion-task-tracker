@@ -107,10 +107,11 @@
 
   function formKey(form) {
     if (!form) return "";
+    var action = (form.getAttribute && form.getAttribute("action")) || "";
     var field = form.querySelector && form.querySelector('input[name="field"]');
-    var taskId = form.querySelector && form.querySelector('input[name="task_id"]');
+    var taskId = action === "/hours" && form.querySelector && form.querySelector('input[name="task_id"]');
     return [
-      (form.getAttribute && form.getAttribute("action")) || "",
+      action,
       field ? field.value : "",
       taskId ? taskId.value : ""
     ].join("|");
@@ -168,8 +169,9 @@
   }
 
   function restoreDirty(root, saved) {
-    if (!root || !root.querySelectorAll || !saved || !saved.size) return;
+    if (!root || !root.querySelectorAll || !saved || !saved.size) return [];
     var counts = Object.create(null);
+    var restored = [];
     root.querySelectorAll("input, select, textarea").forEach(function (el) {
       var base = controlKey(el);
       counts[base] = (counts[base] || 0) + 1;
@@ -192,7 +194,9 @@
         el.style.height = "auto";
         el.style.height = Math.min(el.scrollHeight, 180) + "px";
       }
+      restored.push(el);
     });
+    return restored;
   }
 
   function describeControl(el) {
@@ -257,6 +261,24 @@
           if (owners) owners.open = true;
         }
         if (saved && saved.size) restoreDirty(p, saved);
+        if (opts.descConflict) {
+          var desc = p.querySelector(".panel-desc");
+          if (desc) {
+            if (desc.setAttribute) desc.setAttribute("data-conflict", "1");
+            var descView = desc.querySelector(".panel-desc-view");
+            var descEdit = desc.querySelector(".panel-desc-edit");
+            if (descView) descView.hidden = false;
+            if (descEdit) descEdit.hidden = false;
+            if (typeof document.createElement === "function" && desc.insertBefore) {
+              var msg = document.createElement("p");
+              msg.className = "flash flash-error";
+              msg.setAttribute("role", "alert");
+              msg.setAttribute("data-desc-error", "");
+              msg.textContent = opts.descConflict;
+              desc.insertBefore(msg, desc.firstChild || null);
+            }
+          }
+        }
 
         var newBody = p.querySelector(".panel-body");
         if (opts.refresh && newBody) {
@@ -297,6 +319,9 @@
     var edit = form.querySelector(".panel-desc-edit");
     var ta = form.querySelector("textarea");
     if (!view || !edit || !ta) return;
+    if (form.removeAttribute) form.removeAttribute("data-conflict");
+    var err = form.querySelector && form.querySelector("[data-desc-error]");
+    if (err && err.remove) err.remove();
     ta.value = ta.defaultValue;
     edit.hidden = true;
     view.hidden = false;
@@ -338,6 +363,20 @@
     });
   }
 
+  function replaceMainPreservingDirty(fresh) {
+    var main = document.getElementById("main");
+    if (!fresh || !main) return false;
+    var savedMain = snapshotDirty(main);
+    main.replaceWith(document.adoptNode(fresh));
+    if (savedMain && savedMain.size) {
+      var restored = restoreDirty(fresh, savedMain);
+      if (restored.length && typeof Event === "function") {
+        restored.forEach(function (el) { el.dispatchEvent(new Event("input", { bubbles: true })); });
+      }
+    }
+    return true;
+  }
+
   // Show a 409 confirm prompt (open subtasks / hand on) inside the panel.
   function handleConfirmSwap(confirmBtn) {
     var card = confirmBtn.closest("section");
@@ -358,8 +397,7 @@
           if (!html) return;
           var page = new DOMParser().parseFromString(html, "text/html");
           var fresh = page.getElementById("main");
-          var main = document.getElementById("main");
-          if (fresh && main) main.replaceWith(document.adoptNode(fresh));
+          replaceMainPreservingDirty(fresh);
           linkifyFlashes();
         });
     }
@@ -407,9 +445,7 @@
           }
           return;
         }
-        var main = document.getElementById("main");
-        if (fresh && main && page.body.classList.contains("app")) {
-          main.replaceWith(document.adoptNode(fresh));
+        if (fresh && page.body && page.body.classList.contains("app") && replaceMainPreservingDirty(fresh)) {
           document.dispatchEvent(new CustomEvent("updesk:swap", { detail: { form: form, formKey: formKey(form) } }));
         } else if (isOpen()) {
           loadPanel(currentURL, { refresh: true, skipForm: form, skipFormKey: formKey(form) });
@@ -544,6 +580,7 @@
   document.addEventListener("focusout", function (e) {
     var desc = e.target.closest && e.target.closest(".panel-desc");
     if (!desc || !panel || !panel.contains(desc)) return;
+    if (desc.hasAttribute && desc.hasAttribute("data-conflict")) return;
     var edit = desc.querySelector(".panel-desc-edit");
     if (!edit || edit.hidden) return;
     if (e.relatedTarget && desc.contains(e.relatedTarget)) return;
@@ -589,7 +626,16 @@
     var confirmBtn = document.querySelector('#main form button[name="anyway"]');
     if (confirmBtn && handleConfirmSwap(confirmBtn)) return;
     var detail = (e && e.detail) || {};
-    loadPanel(currentURL, { refresh: true, skipForm: detail.form, skipFormKey: detail.formKey });
+    var errFlash = document.querySelector("#main > .flash.flash-error");
+    var opts = { refresh: true, skipForm: detail.form, skipFormKey: detail.formKey };
+    var isDesc = (detail.form && detail.form.classList && detail.form.classList.contains("panel-desc")) ||
+      (detail.formKey && detail.formKey.indexOf("|body|") !== -1);
+    if (errFlash && isDesc) {
+      opts.skipForm = null;
+      opts.skipFormKey = "";
+      opts.descConflict = errFlash.textContent;
+    }
+    loadPanel(currentURL, opts);
   });
 
   linkifyFlashes();

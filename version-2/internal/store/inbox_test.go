@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -127,7 +128,7 @@ func TestInboxNotificationsAndRollback(t *testing.T) {
 		t.Errorf("invisible member got notified on mention: %v", got)
 	}
 
-	// Comment without mention notifies assignees (not actor).
+	// Comment without mention notifies assignees AND creator (not actor).
 	if _, err := f.s.AddComment(ctx, f.Admin, urgentID, "Status update."); err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +137,28 @@ func TestInboxNotificationsAndRollback(t *testing.T) {
 	}
 	if got := inboxKinds(t, f, f.Other.ID); !slices.Equal(got, []string{"task_assigned", "task_mention", "task_comment"}) {
 		t.Errorf("other after comment = %v", got)
+	}
+
+	// Task creator who is NOT assigned and NOT mentioned receives task_comment;
+	// commenter never notifies themselves; assigned+creator gets no duplicate.
+	delegated := f.create(f.Admin, NewTask{Title: "Delegated task", Assignees: []int64{f.Member.ID}})
+	beforeAdmin := len(inboxKinds(t, f, f.Admin.ID))
+	if _, err := f.s.AddComment(ctx, f.Member, delegated, "All set."); err != nil {
+		t.Fatal(err)
+	}
+	if got := inboxKinds(t, f, f.Admin.ID); len(got) != beforeAdmin+1 || got[len(got)-1] != "task_comment" {
+		t.Errorf("creator not notified of comment: %v", got)
+	}
+	// Commenter (Member) was not notified about their own comment.
+	if got := inboxKinds(t, f, f.Member.ID); len(got) != 3 { // task_assigned, task_comment (urgentID), task_assigned (delegated)
+		t.Errorf("commenter notified themselves or extra: %v", got)
+	}
+	// Creator commenting on own task does not notify creator.
+	if _, err := f.s.AddComment(ctx, f.Admin, delegated, "Thanks!"); err != nil {
+		t.Fatal(err)
+	}
+	if got := inboxKinds(t, f, f.Admin.ID); len(got) != beforeAdmin+1 {
+		t.Errorf("creator notified of own comment: %v", got)
 	}
 
 	// CSV Import creates NO inbox notifications and NO Chat alerts.
@@ -147,10 +170,58 @@ func TestInboxNotificationsAndRollback(t *testing.T) {
 	}}, true); err != nil {
 		t.Fatal(err)
 	}
-	if got := inboxKinds(t, f, f.Member.ID); len(got) != 2 {
+	if got := inboxKinds(t, f, f.Member.ID); len(got) != 4 {
 		t.Errorf("import notified member: %v", got)
 	}
 	if len(f.Chats()) != 2 {
 		t.Errorf("import sent chat: %v", f.Chats())
+	}
+}
+
+func TestUrgentChatBatchAndNonBlocking(t *testing.T) {
+	f := setup(t)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	orig := f.PostChat
+	f.PostChat = func(c context.Context, text string) error {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		return orig(c, text)
+	}
+
+	// CreateMany with multiple urgent tasks must return before Chat finishes and send one summary message.
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.s.CreateMany(ctx, f.Admin, []NewTask{
+			{Title: "First urgent", Priority: 1, Assignees: []int64{f.Member.ID}},
+			{Title: "Second urgent", Priority: 1, Assignees: []int64{f.Other.ID}},
+			{Title: "Normal task", Priority: 2, Assignees: []int64{f.Member.ID}},
+		})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("CreateMany blocked waiting for Chat")
+	}
+	<-started
+	close(release)
+
+	chats := f.Chats()
+	if len(chats) != 1 {
+		t.Fatalf("expected 1 summary Chat message for batch, got %d: %v", len(chats), chats)
+	}
+	if !strings.Contains(chats[0], "2 urgent tasks assigned:") ||
+		!strings.Contains(chats[0], "First urgent") ||
+		!strings.Contains(chats[0], "Second urgent") ||
+		strings.Contains(chats[0], "Normal task") {
+		t.Errorf("unexpected batch summary: %q", chats[0])
 	}
 }

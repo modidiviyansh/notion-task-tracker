@@ -268,6 +268,160 @@ async function main() {
   await new Promise((r) => setTimeout(r, 20));
   assert(rh.check(), ".panel-owners must stay open across refresh");
   assert.strictEqual(rh.newCommentTa.value, "unsent", "dirty comment must survive panel refresh");
+
+  // 5. Description conflict keeps textarea open with typed text, keeps theirs visible above, and skips blur auto-submit.
+  {
+    const descErrNode = { tagName: "P", className: "", attributes: {}, setAttribute(k, v) { this.attributes[k] = v; }, remove() { this.removed = true; } };
+    const makeDescDOM = (val, defVal, errFlashText) => {
+      const ta = {
+        tagName: "TEXTAREA", id: "", name: "value", type: "textarea", value: val, defaultValue: defVal,
+        closest: (s) => (s === ".panel-desc" ? form : null), matches: () => false,
+      };
+      const view = { hidden: false, closest: (s) => (s === ".panel-desc" ? form : null) };
+      const edit = { hidden: true };
+      const form = {
+        attrs: {},
+        classList: { contains: (c) => c === "panel-desc" },
+        children: [],
+        firstChild: view,
+        getAttribute: (n) => (n === "action" ? "/tasks/12/set" : null),
+        setAttribute(k, v) { this.attrs[k] = v; },
+        removeAttribute(k) { delete this.attrs[k]; },
+        hasAttribute(k) { return k in this.attrs; },
+        contains: (el) => el === ta || el === view,
+        insertBefore(node) { this.inserted = node; },
+        requestSubmit() { this.submitted = (this.submitted || 0) + 1; },
+        querySelector(s) {
+          if (s === 'input[name="field"]') return { value: "body" };
+          if (s === ".panel-desc-view") return view;
+          if (s === ".panel-desc-edit") return edit;
+          if (s === "textarea") return ta;
+          if (s === "[data-desc-error]") return this.inserted || null;
+          return null;
+        },
+      };
+      ta.form = form;
+      return { form, ta, view, edit, errFlashText };
+    };
+    let loads = 0;
+    const oldState = makeDescDOM("My unsaved merge", "Original", "Someone else changed the description.");
+    const newState = makeDescDOM("Theirs saved first", "Theirs saved first", "");
+    let activeDOM = oldState;
+    const p = {
+      id: "task-panel",
+      classList: { set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); }, contains(c) { return this.set.has(c); } },
+      set innerHTML(_v) { loads++; if (loads >= 2) activeDOM = newState; },
+      contains: (el) => el === activeDOM.ta || el === activeDOM.form,
+      querySelector(s) {
+        if (s === ".panel-desc") return activeDOM.form;
+        if (s === ".panel-body") return { scrollTop: 0 };
+        return null;
+      },
+      querySelectorAll(s) {
+        if (s === "input, select, textarea") return [activeDOM.ta];
+        return [];
+      },
+      focus() {},
+    };
+    const doc = Object.assign(target(), {
+      body: { classList: { add() {}, remove() {}, contains: () => false } },
+      activeElement: null,
+      getElementById: (id) => (id === "task-panel" ? p : null),
+      querySelector: (s) => (s === "#main > .flash.flash-error" ? { textContent: oldState.errFlashText } : null),
+      querySelectorAll: () => [],
+      createElement: () => descErrNode,
+    });
+    const win = Object.assign(target(), { matchMedia: () => ({ matches: true }) });
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "static", "panel.js"), "utf8"), {
+      document: doc, window: win,
+      history: { state: null, pushState(st) { this.state = st; } },
+      location: { origin: "https://updesk.example.com", href: "https://updesk.example.com/tasks", pathname: "/tasks", search: "", reload() {} },
+      URL, URLSearchParams,
+      AbortController: function () { this.signal = {}; this.abort = () => {}; },
+      fetch: () => Promise.resolve({ ok: true, status: 200, redirected: false, text: async () => "<div>panel</div>" }),
+    });
+    const openLink = { href: "https://updesk.example.com/tasks/12", target: "", hasAttribute: () => false, closest: (s) => (s === "a[href]" ? openLink : null) };
+    doc.emit("click", { button: 0, target: openLink, preventDefault() {} });
+    await new Promise((r) => setTimeout(r, 20));
+    doc.emit("updesk:swap", { detail: { form: oldState.form, formKey: "/tasks/12/set|body|" } });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(newState.ta.value, "My unsaved merge", "typed description must survive conflict");
+    assert.strictEqual(newState.edit.hidden, false, "textarea must stay open on conflict");
+    assert.strictEqual(newState.view.hidden, false, "their saved description must stay visible above textarea");
+    assert(newState.form.hasAttribute("data-conflict"), "conflict marker must be set");
+    doc.emit("focusout", { target: newState.ta, relatedTarget: null });
+    assert.strictEqual(newState.form.submitted || 0, 0, "focusout must not auto-submit over theirs after conflict");
+  }
+
+  // 6. submitPanelHours preserves unsaved /hours/day typing on #main across swap even when first task_id changes.
+  {
+    const makeSheet = (taskIds, val) => {
+      const f = {
+        getAttribute: (n) => (n === "action" ? "/hours/day" : null),
+        querySelector: (s) => (s === 'input[name="task_id"]' && taskIds.length ? { value: taskIds[0] } : null),
+        contains: (el) => el === inp,
+      };
+      const inp = { form: f, tagName: "INPUT", id: "", name: "task_hours_11", type: "text", value: val, defaultValue: "", closest: () => null, matches: () => false, dispatchEvent() {} };
+      return { f, inp };
+    };
+    const oldSheet = makeSheet(["10", "11"], "2.5");
+    const newSheet = makeSheet(["11"], "");
+    let mainEl = {
+      id: "main",
+      contains: (el) => el === oldSheet.inp,
+      querySelectorAll: (s) => (s === "input, select, textarea" ? [oldSheet.inp] : []),
+      replaceWith(node) { mainEl = node; },
+    };
+    const freshMain = {
+      id: "main",
+      contains: (el) => el === newSheet.inp,
+      querySelectorAll: (s) => (s === "input, select, textarea" ? [newSheet.inp] : []),
+    };
+    const panelHoursForm = {
+      hasAttribute: (a) => a === "data-panel-hours",
+      getAttribute: (n) => (n === "action" ? "/hours" : null),
+      querySelector: (s) => (s === 'input[name="task_id"]' ? { value: "10" } : null),
+    };
+    const p = {
+      id: "task-panel",
+      classList: { set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); }, contains(c) { return this.set.has(c); } },
+      set innerHTML(_v) {},
+      contains: (el) => el === panelHoursForm,
+      querySelector: () => ({ scrollTop: 0 }),
+      querySelectorAll: () => [],
+      focus() {},
+    };
+    const doc = Object.assign(target(), {
+      body: { classList: { add() {}, remove() {}, contains: () => false } },
+      activeElement: null,
+      getElementById: (id) => (id === "task-panel" ? p : id === "main" ? mainEl : null),
+      adoptNode: (n) => n,
+      dispatchEvent() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    });
+    const win = Object.assign(target(), { matchMedia: () => ({ matches: true }) });
+    function FakeDOMParser() {
+      this.parseFromString = () => ({ getElementById: () => freshMain, body: { classList: { contains: () => true } } });
+    }
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "static", "panel.js"), "utf8"), {
+      document: doc, window: win, DOMParser: FakeDOMParser,
+      FormData: function () { return [["task_id", "10"], ["hours", "1"]]; },
+      CustomEvent: function (t, d) { this.type = t; this.detail = d && d.detail; },
+      Event: function (t) { this.type = t; },
+      history: { state: null, pushState(st) { this.state = st; } },
+      location: { origin: "https://updesk.example.com", href: "https://updesk.example.com/hours", pathname: "/hours", search: "", reload() {} },
+      URL, URLSearchParams,
+      AbortController: function () { this.signal = {}; this.abort = () => {}; },
+      fetch: () => Promise.resolve({ ok: true, status: 200, redirected: false, text: async () => "<html></html>" }),
+    });
+    const openLink = { href: "https://updesk.example.com/tasks/10", target: "", hasAttribute: () => false, closest: (s) => (s === "a[href]" ? openLink : null) };
+    doc.emit("click", { button: 0, target: openLink, preventDefault() {} });
+    await new Promise((r) => setTimeout(r, 20));
+    doc.emit("submit", { target: panelHoursForm, preventDefault() {} });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(newSheet.inp.value, "2.5", "submitPanelHours must preserve dirty /hours/day input on #main");
+  }
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

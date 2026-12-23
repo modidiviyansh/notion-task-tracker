@@ -328,4 +328,64 @@ async function upaddDialog() {
   assert.strictEqual(status.textContent, "", "closing dialog clears status");
 }
 
-selects().then(sentOnce).then(swaps).then(preserveTypingOnSwap).then(upaddDialog).then(worker).catch((e) => { console.error(e.message); process.exit(1); });
+// swap() preserves dirty /hours/day sheet fields even if the first task_id row changes.
+async function preserveHoursSheetOnSwap() {
+  const makeSheet = (taskIds, vals) => {
+    const f = {
+      method: "post",
+      fields: [],
+      getAttribute: (n) => (n === "action" ? "/hours/day" : null),
+      querySelector: (s) => (s === 'input[name="task_id"]' && taskIds.length ? { value: taskIds[0] } : null),
+      contains: (el) => f.fields.includes(el),
+    };
+    vals.forEach((v) => {
+      f.fields.push({
+        form: f, tagName: "INPUT", id: "", name: v.name, type: "text",
+        value: v.value, defaultValue: v.def || "",
+        matches: () => false, closest: () => null, dispatchEvent() {},
+      });
+    });
+    return f;
+  };
+  const undoForm = {
+    method: "post",
+    getAttribute: (n) => ({ "data-quick": "", action: "/tasks/1/set" })[n] ?? null,
+    querySelector: (s) => (s === 'input[name="field"]' ? { value: "status" } : null),
+    contains: () => false,
+  };
+  const oldSheet = makeSheet(["10", "11"], [{ name: "task_hours_11", value: "2.5", def: "" }]);
+  const freshSheet = makeSheet(["11"], [{ name: "task_hours_11", value: "", def: "" }]);
+  const main = {
+    contains: (el) => oldSheet.contains(el),
+    querySelectorAll: (s) => (s === "input, select, textarea" ? oldSheet.fields : []),
+    replaceWith() {},
+  };
+  const fresh = {
+    querySelectorAll: (s) => (s === "input, select, textarea" ? freshSheet.fields : []),
+    querySelector: () => null,
+  };
+  const document = Object.assign(target(), {
+    documentElement: { classList: { add() {} } },
+    getElementById: (id) => (id === "main" ? main : null),
+    activeElement: null,
+    adoptNode: (node) => node,
+    dispatchEvent() {},
+    body: {},
+  });
+  const DOMParser = function () {
+    this.parseFromString = () => ({ getElementById: () => fresh, body: { classList: { contains: () => true } } });
+  };
+  const window = Object.assign(target(), { DOMParser, fetch: true, scrollX: 0, scrollY: 0, scrollTo() {} });
+  load("app.js", {
+    document, window, DOMParser, navigator: {}, URLSearchParams, CustomEvent: function () {},
+    location: { href: "", reload() {}, assign() {} },
+    fetch: async () => ({ status: 200, text: async () => "" }),
+    FormData: function () { return [["field", "status"]]; },
+    setTimeout, clearTimeout,
+  });
+  document.emit("submit", { target: undoForm, submitter: null, timeStamp: 1, preventDefault() {} });
+  await tick();
+  assert.strictEqual(freshSheet.fields[0].value, "2.5", "/hours/day typing must survive swap when first task_id changes");
+}
+
+selects().then(sentOnce).then(swaps).then(preserveTypingOnSwap).then(preserveHoursSheetOnSwap).then(upaddDialog).then(worker).catch((e) => { console.error(e.message); process.exit(1); });

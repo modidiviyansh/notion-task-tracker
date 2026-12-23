@@ -88,11 +88,13 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 	ctx := r.Context()
 	page := core.PageNumber(r)
 	vis, visArgs := store.Visible(u, "t")
-	args := slices.Concat(visArgs, []any{u.ID, core.PageSize + 1, (page - 1) * core.PageSize})
+	decides, decidesArgs := core.Decides(u, "lu")
+	args := slices.Concat(visArgs, []any{u.ID}, decidesArgs, []any{u.ID, core.PageSize + 1, (page - 1) * core.PageSize})
 	rows, err := h.app.RDB.QueryContext(ctx, `SELECT i.id, COALESCE(a.name, 'Someone'), i.kind,
 			COALESCE(i.task_id, 0),
 			CASE WHEN t.id IS NOT NULL AND `+vis+` THEN t.title ELSE '' END,
 			COALESCE(i.leave_id, 0), COALESCE(l.start_date, ''), COALESCE(l.end_date, ''),
+			CASE WHEN l.id IS NOT NULL AND (l.status = 'approved' OR l.user_id = ? OR `+decides+`) THEN 1 ELSE 0 END,
 			COALESCE(i.notice_id, 0), COALESCE(n.title, ''),
 			COALESCE(i.week_start, ''), COALESCE(i.week_user, 0),
 			COALESCE(i.read_at, ''), i.created_at
@@ -100,6 +102,7 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 		LEFT JOIN users a ON a.id = i.actor_id
 		LEFT JOIN tasks t ON t.id = i.task_id
 		LEFT JOIN leave_requests l ON l.id = i.leave_id
+		LEFT JOIN users lu ON lu.id = l.user_id
 		LEFT JOIN notices n ON n.id = i.notice_id
 		WHERE i.user_id = ?
 		ORDER BY i.id DESC
@@ -115,14 +118,15 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 	for rows.Next() {
 		var it item
 		var leaveStart, leaveEnd string
+		var leaveVisible bool
 		if err := rows.Scan(&it.ID, &it.Actor, &it.Kind, &it.TaskID, &it.TaskTitle,
-			&it.LeaveID, &leaveStart, &leaveEnd, &it.NoticeID, &it.NoticeTitle,
+			&it.LeaveID, &leaveStart, &leaveEnd, &leaveVisible, &it.NoticeID, &it.NoticeTitle,
 			&it.WeekStart, &it.WeekUser, &it.ReadAt, &it.CreatedAt); err != nil {
 			h.app.ServerError(w, r, err)
 			return
 		}
 		it.TaskVisible = it.TaskTitle != ""
-		if leaveStart != "" {
+		if leaveVisible && leaveStart != "" {
 			it.LeaveDates = core.FormatDate(leaveStart, now)
 			if leaveEnd != "" && leaveEnd != leaveStart {
 				it.LeaveDates += " to " + core.FormatDate(leaveEnd, now)

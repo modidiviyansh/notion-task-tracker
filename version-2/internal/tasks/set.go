@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"updesk/internal/core"
 	"updesk/internal/store"
@@ -37,8 +38,6 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 
 	// was is the value before, in the form that Undo sends back.
 	var was, message string
-	undoValue, undoFrom := "", ""
-	hasUndoPair := false
 	key := task.Key()
 	// An Undo says what the value was made; anything else by now stays.
 	undo, from := r.PostForm.Has("from"), r.PostFormValue("from")
@@ -51,7 +50,16 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 	switch field {
 	case "title":
 		was = task.Title
-		value = strings.Join(strings.Fields(value), " ")
+		if undo && strings.HasPrefix(value, "@undo:") {
+			var ok bool
+			value, from, ok = f.takeUndo(u.ID, id, "title", value)
+			if !ok {
+				err = store.ErrChanged
+				break
+			}
+		} else {
+			value = cleanTitle(value)
+		}
 		message = key + " title updated."
 		if undo {
 			message = key + " title change undone."
@@ -59,19 +67,25 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 		err = apply(store.Patch{Title: &value}, store.Patch{Title: &from})
 	case "body":
 		was = unix(task.Body)
+		stillBody := task.Body
+		hasWasBody := !undo && r.PostForm.Has("was_body") && r.PostFormValue("was_body") != ""
 		if undo && strings.HasPrefix(value, "@undo:") {
 			var ok bool
-			value, from, ok = f.takeBodyUndo(u.ID, id, value)
+			value, from, ok = f.takeUndo(u.ID, id, "body", value)
 			if !ok {
 				err = store.ErrChanged
 				break
 			}
 		} else {
-			value = unix(value)
+			value = cleanBody(value)
 		}
-		if !undo && r.PostForm.Has("was_body") {
-			if seen := r.PostFormValue("was_body"); seen != "" && fingerprint(task.Body) != seen && value != was {
-				err = store.InputError("Someone else changed the description while you were editing. Reload to see theirs.")
+		const conflictMsg = "Someone else changed the description while you were editing. Nothing is saved yet. " +
+			"Your text is below; theirs is shown above it. Merge them, then save again."
+		if hasWasBody {
+			if seen := r.PostFormValue("was_body"); fingerprint(task.Body) != seen {
+				if value != was {
+					err = store.InputError(conflictMsg)
+				}
 				break
 			}
 		}
@@ -79,10 +93,16 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 		if undo {
 			message = key + " description change undone."
 		}
-		err = apply(store.Patch{Body: &value}, store.Patch{Body: &from})
-		if err == nil && was != value && len(was)+len(value) > 1200 {
-			tok := f.saveBodyUndo(u.ID, id, was, value)
-			undoValue, undoFrom, hasUndoPair = tok, tok, true
+		if hasWasBody {
+			if value == was {
+				break
+			}
+			err = f.store.Update(ctx, u, id, store.Patch{Body: &value, IfStill: &store.Patch{Body: &stillBody}})
+			if errors.Is(err, store.ErrChanged) {
+				err = store.InputError(conflictMsg)
+			}
+		} else {
+			err = apply(store.Patch{Body: &value}, store.Patch{Body: &from})
 		}
 	case "status":
 		was, message = task.Status, key+" is now "+core.StatusLabel(value)+"."
@@ -149,17 +169,32 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 			}
 		}
 	case "assignees":
-		var ids []int64
-		if r.PostForm.Has("assignee") {
-			ids = postedIDs(r.PostForm["assignee"])
-		} else if value != "" {
-			ids = postedIDs(strings.Split(value, ","))
-		} else {
-			ids = []int64{}
-		}
 		wasIDs := make([]int64, len(task.Assignees))
 		for i, p := range task.Assignees {
 			wasIDs[i] = p.ID
+		}
+		var ids []int64
+		switch {
+		case !undo && r.PostForm.Has("was_assignees"):
+			ticked := postedIDs(r.PostForm["assignee"])
+			seen := postedIDs(strings.Split(r.PostFormValue("was_assignees"), ","))
+			ids = slices.Clone(wasIDs)
+			if !slices.Equal(ticked, seen) {
+				ids = slices.DeleteFunc(ids, func(pid int64) bool {
+					return slices.Contains(seen, pid) && !slices.Contains(ticked, pid)
+				})
+				for _, pid := range ticked {
+					if !slices.Contains(seen, pid) && !slices.Contains(ids, pid) {
+						ids = append(ids, pid)
+					}
+				}
+			}
+		case r.PostForm.Has("assignee"):
+			ids = postedIDs(r.PostForm["assignee"])
+		case value != "":
+			ids = postedIDs(strings.Split(value, ","))
+		default:
+			ids = []int64{}
 		}
 		was, value = joinIDs(wasIDs), joinIDs(ids)
 		if !slices.Contains(ids, u.ID) && task.AssignedTo(u.ID) && r.PostFormValue("anyway") != "1" {
@@ -210,10 +245,13 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 		return
 	}
 	if seen {
-		if !hasUndoPair {
-			undoValue, undoFrom = was, value
+		uData := core.Undo{Task: id, Field: field, Value: was, From: value, Next: back}
+		if (field == "title" || field == "body") && (!f.app.FlashUndoFits(message, uData) || len(was)+len(value) > 1200) {
+			if tok := f.saveUndo(u.ID, id, field, was, value); tok != "" {
+				uData.Value, uData.From = tok, tok
+			}
 		}
-		f.app.FlashUndo(w, message, core.Undo{Task: id, Field: field, Value: undoValue, From: undoFrom, Next: back})
+		f.app.FlashUndo(w, message, uData)
 	} else {
 		f.app.Flash(w, "ok", "Saved. "+key+" is no longer on your list.")
 		if r.PostFormValue("next") == "" {
@@ -302,4 +340,19 @@ func (f *feature) askFirst(w http.ResponseWriter, r *http.Request, u *core.User,
 		Title: "Finish " + task.Key() + "?", Nav: "tasks", Data: d, Status: http.StatusConflict,
 	})
 	return true
+}
+
+func cleanTitle(s string) string {
+	s = strings.ToValidUTF8(s, "")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && !unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func cleanBody(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(unix(s), ""), "\x00", "")
 }

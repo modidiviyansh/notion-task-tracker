@@ -256,6 +256,67 @@ func nullStr(s string) any {
 	return s
 }
 
+func TestInboxDemotedManagerHidesUnapprovedLeaveDates(t *testing.T) {
+	e := setup(t)
+	now := core.Stamp(e.Now())
+	mgr := e.AddManager("Tara Lead", "tara@example.com")
+
+	addLeave := func(userID int64, status, start, end string) int64 {
+		res, err := e.DB.Exec(`INSERT INTO leave_requests (user_id, kind, start_date, end_date, reason, status, created_at)
+			VALUES (?, 'casual', ?, ?, 'private-reason', ?, ?)`, userID, start, end, status, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		if _, err := e.DB.Exec(`INSERT INTO inbox (user_id, actor_id, kind, leave_id, created_at)
+			VALUES (?, ?, 'leave_asked', ?, ?)`, mgr.ID, userID, id, now); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	addLeave(e.Member.ID, "pending", "2026-12-25", "2026-12-26")
+	addLeave(e.Member.ID, "rejected", "2026-12-28", "2026-12-29")
+	addLeave(e.Other.ID, "approved", "2026-12-30", "2026-12-31")
+	// Own leave request owned by mgr.
+	res, err := e.DB.Exec(`INSERT INTO leave_requests (user_id, kind, start_date, end_date, reason, status, created_at)
+		VALUES (?, 'sick', '2026-12-21', '2026-12-22', 'self', 'rejected', ?)`, mgr.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownID, _ := res.LastInsertId()
+	if _, err := e.DB.Exec(`INSERT INTO inbox (user_id, actor_id, kind, leave_id, created_at)
+		VALUES (?, ?, 'leave_rejected', ?, ?)`, mgr.ID, e.Admin.ID, ownID, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// While a team manager, mgr sees all dates.
+	before := e.Get(mgr, "/inbox").Body.String()
+	for _, want := range []string{"25 Dec to 26 Dec", "28 Dec to 29 Dec", "30 Dec to 31 Dec", "21 Dec to 22 Dec"} {
+		if !strings.Contains(before, want) {
+			t.Fatalf("manager before demotion lacks %q", want)
+		}
+	}
+
+	// Demote mgr to member.
+	if _, err := e.DB.Exec(`UPDATE users SET is_manager = 0 WHERE id = ?`, mgr.ID); err != nil {
+		t.Fatal(err)
+	}
+	mgr.IsManager = false
+
+	after := e.Get(mgr, "/inbox").Body.String()
+	for _, secret := range []string{"25 Dec to 26 Dec", "28 Dec to 29 Dec"} {
+		if strings.Contains(after, secret) {
+			t.Errorf("demoted manager still saw unapproved leave dates %q", secret)
+		}
+	}
+	for _, allowed := range []string{"30 Dec to 31 Dec", "21 Dec to 22 Dec"} {
+		if !strings.Contains(after, allowed) {
+			t.Errorf("demoted manager lost allowed leave dates %q", allowed)
+		}
+	}
+}
+
 func TestInboxLinkMarksReadViaPost(t *testing.T) {
 	e := setup(t)
 	if res := e.Get(nil, "/static/inbox/inbox.js"); res.Code != http.StatusOK {

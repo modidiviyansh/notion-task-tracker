@@ -165,6 +165,8 @@
     <div class="hours-inputs">
       {{if $r.EntryID}}
         <input type="hidden" name="entry_id" value="{{$r.EntryID}}">
+        <input type="hidden" name="was_entry_hours_{{$r.EntryID}}" value="{{$r.WasHours}}">
+        <input type="hidden" name="was_entry_note_{{$r.EntryID}}" value="{{$r.WasNote}}">
         <input class="hours-input" type="text" name="entry_hours_{{$r.EntryID}}" value="{{$r.Hours}}" maxlength="5" inputmode="decimal" placeholder="1.5 or 1:30" autocomplete="off" aria-label="Hours for {{taskkey $r.TaskID}} {{$r.Title}}">
         <input class="note-input" type="text" name="entry_note_{{$r.EntryID}}" value="{{$r.Note}}" maxlength="500" placeholder="Note" autocomplete="off" aria-label="Note for {{taskkey $r.TaskID}} {{$r.Title}}">
         <button type="submit" class="btn btn-sm btn-ghost" form="del-{{$r.EntryID}}" data-confirm="Remove this entry?">Remove</button>

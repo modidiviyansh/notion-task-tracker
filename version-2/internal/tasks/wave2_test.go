@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"updesk/internal/core"
@@ -160,11 +162,123 @@ func TestPanelInlineFieldsSetAndUndo(t *testing.T) {
 		t.Fatal(err)
 	}
 	conflict := e.post(e.Member, path, url.Values{"field": {"body"}, "value": {"Mira edit"}, "was_body": {stale}}, 303)
-	if got := flash(conflict); !strings.HasPrefix(got, "error\n") {
+	if got := flash(conflict); !strings.HasPrefix(got, "error\n") || !strings.Contains(got, "Someone else changed the description") {
 		t.Errorf("expected conflict error flash, got %q", got)
 	}
 	if e.task(id).Body != "Admin edit" {
 		t.Error("conflict overwrote newer description")
+	}
+
+	// Concurrent body saves with the same was_body: one succeeds and the other is refused atomically via IfStill{Body}.
+	baseBody := "Shared base"
+	if err := e.s.Update(context.Background(), e.Member, id, store.Patch{Body: &baseBody}); err != nil {
+		t.Fatal(err)
+	}
+	baseFP := fingerprint(baseBody)
+	var wg sync.WaitGroup
+	var errCount int
+	var mu sync.Mutex
+	for _, edit := range []string{"First concurrent edit", "Second concurrent edit"} {
+		wg.Add(1)
+		go func(v string) {
+			defer wg.Done()
+			res := e.post(e.Member, path, url.Values{"field": {"body"}, "value": {v}, "was_body": {baseFP}}, 303)
+			if strings.HasPrefix(flash(res), "error\n") {
+				mu.Lock()
+				errCount++
+				mu.Unlock()
+			}
+		}(edit)
+	}
+	wg.Wait()
+	if errCount != 1 {
+		t.Errorf("expected 1 atomic conflict in concurrent body saves, got %d", errCount)
+	}
+
+	// Panel owner checkboxes post was_assignees and apply only ticks/unticks without undoing other people's changes.
+	panelHTML := e.page(e.Member, "/tasks/"+id64(id)+"?panel=1", 200)
+	has(t, panelHTML, `name="field" value="assignees"`, `name="was_assignees"`)
+	third := e.AddUser("Tara Third", "tara@example.com", core.RoleMember)
+	if err := e.s.Update(context.Background(), e.Admin, id, store.Patch{Assignees: &[]int64{e.Member.ID, e.Other.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	wasAssignees := joinIDs([]int64{e.Member.ID, e.Other.ID})
+	// Admin adds third while Member's panel is stale; Member unticks Other.
+	if err := e.s.Update(context.Background(), e.Admin, id, store.Patch{Assignees: &[]int64{e.Member.ID, e.Other.ID, third.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	e.post(e.Member, path, url.Values{
+		"field":         {"assignees"},
+		"was_assignees": {wasAssignees},
+		"assignee":      {id64(e.Member.ID)},
+	}, 303)
+	var gotOwners []int64
+	for _, p := range e.task(id).Assignees {
+		gotOwners = append(gotOwners, p.ID)
+	}
+	slices.Sort(gotOwners)
+	if !slices.Equal(gotOwners, []int64{e.Member.ID, third.ID}) {
+		t.Errorf("stale panel checkboxes clobbered concurrent assignee change: got %v", gotOwners)
+	}
+	// Unticking all checkboxes with was_assignees clears remaining stale-seen owners (leaving third).
+	e.post(e.Member, path, url.Values{
+		"field":         {"assignees"},
+		"was_assignees": {id64(e.Member.ID)},
+	}, 303)
+	gotOwners = nil
+	for _, p := range e.task(id).Assignees {
+		gotOwners = append(gotOwners, p.ID)
+	}
+	if !slices.Equal(gotOwners, []int64{third.ID}) {
+		t.Errorf("unticking with was_assignees: got %v, want [%d]", gotOwners, third.ID)
+	}
+
+	// Long non-Latin title and body use server-side undo token, stay under cookie limit, and preserve Undo + confirmation.
+	nonLatinTitle := strings.Repeat("अ", 500) // 1500 UTF-8 bytes -> >4500 URL-encoded bytes
+	res = e.post(e.Member, path, url.Values{"field": {"title"}, "value": {nonLatinTitle}, "next": {"/tasks"}}, 303)
+	for _, c := range res.Result().Cookies() {
+		if len(c.Name)+1+len(c.Value) > 3800 {
+			t.Errorf("non-Latin title flash cookie too large: %d", len(c.Name)+1+len(c.Value))
+		}
+	}
+	if got := flash(res); !strings.Contains(got, "title updated.") {
+		t.Errorf("non-Latin title confirmation vanished: %q", got)
+	}
+	titleUndo := e.undo(e.Member, res)
+	if titleUndo == nil || !strings.HasPrefix(titleUndo.Get("value"), "@undo:") {
+		t.Fatalf("expected @undo token for non-Latin title, got %v", titleUndo)
+	}
+	// Cross-field redemption is refused (title token cannot be redeemed on body).
+	badField := url.Values{}
+	for k, v := range titleUndo {
+		badField[k] = v
+	}
+	badField.Set("field", "body")
+	e.post(e.Member, path, badField, 303)
+	if e.task(id).Title != nonLatinTitle {
+		t.Fatal("cross-field undo token mutated task")
+	}
+	e.post(e.Member, path, titleUndo, 303)
+	if e.task(id).Title != "Original title" {
+		t.Errorf("non-Latin title undo failed: %q", e.task(id).Title)
+	}
+
+	// Non-Latin body under 1200 raw bytes (>3000 URL-encoded bytes) also uses server-side undo token.
+	beforeBody := e.task(id).Body
+	nonLatinBody := strings.Repeat("क", 350) // 1050 UTF-8 bytes -> 3150 URL-encoded -> >4096 base64
+	res = e.post(e.Member, path, url.Values{"field": {"body"}, "value": {nonLatinBody}, "next": {"/tasks"}}, 303)
+	for _, c := range res.Result().Cookies() {
+		if len(c.Name)+1+len(c.Value) > 3800 {
+			t.Errorf("non-Latin body flash cookie too large: %d", len(c.Name)+1+len(c.Value))
+		}
+	}
+	bodyUndo := e.undo(e.Member, res)
+	if bodyUndo == nil || !strings.HasPrefix(bodyUndo.Get("value"), "@undo:") {
+		t.Fatalf("expected @undo token for non-Latin body, got %v", bodyUndo)
+	}
+	e.post(e.Member, path, bodyUndo, 303)
+	if e.task(id).Body != beforeBody {
+		t.Errorf("non-Latin body undo failed: %q, want %q", e.task(id).Body, beforeBody)
 	}
 
 	// Assignees multi-owner hand-on asks first when removing self from someone else's task.
@@ -401,10 +515,51 @@ func TestAssignmentInboxAndChatPaths(t *testing.T) {
 	}
 
 	// 3. /set (also used by board cards): Admin reassigns task 1 to Other.
+	// 3. /set (also used by board cards): Admin reassigns task 1 to Other.
 	e.post(e.Admin, "/tasks/1/set", url.Values{
 		"field": {"assignee"}, "value": {id64(e.Other.ID)}, "next": {"/board"},
 	}, http.StatusSeeOther)
 	if unread(e.Other.ID) != 2 || len(e.Chats()) != 3 {
 		t.Fatalf("/set from board: other=%d chats=%v", unread(e.Other.ID), e.Chats())
+	}
+}
+
+func TestUndoStoreCleanedAndByteCapped(t *testing.T) {
+	e := setup(t)
+	f := &feature{app: e.App, store: e.s}
+	// Re-mount /tasks/{id}/set on a fresh feature to inspect undoBytes directly, or test via setup's feature.
+	// Cleaned value stored: control chars / NUL stripped on title and body so Undo IfStill succeeds.
+	id := e.add(e.Member, store.NewTask{Title: "Clean start", Body: "Start body"})
+	path := "/tasks/" + id64(id) + "/set"
+	dirtyBody := strings.Repeat("a", 1500) + "\x00\r\nend"
+	res := e.post(e.Member, path, url.Values{"field": {"body"}, "value": {dirtyBody}}, 303)
+	undo := e.undo(e.Member, res)
+	if undo == nil {
+		t.Fatal("missing undo")
+	}
+	e.post(e.Member, path, undo, 303)
+	if got := e.task(id).Body; got != "Start body" {
+		t.Errorf("undo after NUL-cleaned body failed: got %q", got)
+	}
+
+	// Total bytes cap: saving > maxUndoBytes evicts older tokens and keeps undoBytes <= maxUndoBytes.
+	chunkA := strings.Repeat("x", 180_000)
+	chunkB := strings.Repeat("y", 180_000)
+	var tokens []string
+	for range 10 {
+		tokens = append(tokens, f.saveUndo(e.Member.ID, id, "body", chunkA, chunkB))
+	}
+	if f.undoBytes > maxUndoBytes {
+		t.Fatalf("undoBytes = %d, exceeds maxUndoBytes %d", f.undoBytes, maxUndoBytes)
+	}
+	if _, _, ok := f.takeUndo(e.Member.ID, id, "body", tokens[0]); ok {
+		t.Error("oldest token was not evicted under byte cap")
+	}
+	last := tokens[len(tokens)-1]
+	if v, fr, ok := f.takeUndo(e.Member.ID, id, "body", last); !ok || len(v) != len(chunkA) || len(fr) != len(chunkB) {
+		t.Errorf("newest token missing or corrupted: ok=%v", ok)
+	}
+	if len(f.undoOrder) != len(f.undos) {
+		t.Errorf("undoOrder (%d) out of sync with undos map (%d)", len(f.undoOrder), len(f.undos))
 	}
 }

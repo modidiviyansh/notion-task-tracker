@@ -180,7 +180,7 @@
 {{define "priority"}}{{if priority .}}<span class="pill p{{.}}">{{priority .}}</span>{{end}}{{end}}
 {{define "status"}}<span class="pill st-{{.}}">{{status .}}</span>{{end}}
 {{/* {{template "avatar" .Name}} */}}
-{{define "avatar"}}<span class="avatar" title="{{.}}">{{initials .}}</span>{{end}}
+{{define "avatar"}}<span class="avatar {{tone .}}" title="{{.}}">{{initials .}}</span>{{end}}
 {{/* {{template "pager" .Data.Pager}} with a core.Pager. */}}
 {{define "pager"}}{{if or .Prev .Next}}<nav class="pager" aria-label="Pages">
   {{if .Prev}}<a class="btn btn-sm" href="{{.Prev}}">Previous</a>{{end}}

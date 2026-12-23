@@ -407,3 +407,19 @@ body .trows { overflow: hidden; }
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 .menu ul [hidden] { display: none; }
+
+/* shared by the lanes, the list and the project pages */
+.tick { width: 18px; height: 18px; flex: none; padding: 0; border: 1.5px solid #b9b4a5; border-radius: 50%; background: transparent; cursor: pointer; display: inline-grid; place-items: center; color: transparent; font: 700 11px/1 var(--f-ui); }
+.tick::before { content: "\2713"; }
+.tick:hover { border-color: var(--link); color: var(--muted); }
+.tick[aria-pressed="true"] { background: var(--link); border-color: var(--link); color: var(--white); }
+.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface-2); }
+.seg a, .seg button { padding: 5px 13px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: 700 13px var(--f-ui); text-decoration: none; white-space: nowrap; cursor: pointer; }
+.seg [aria-current], .seg [aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(5, 10, 31, .14); }
+.progress { display: block; height: 5px; border-radius: 6px; background: var(--surface-2); overflow: hidden; }
+.progress > span { display: block; height: 100%; border-radius: 6px; background: var(--link); }
+.late { color: var(--bad); font-weight: 700; }
+.dot-urgent { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--bad); }
+/* one colour per person */
+.avatar.av-0 { background: #0a2cf0; } .avatar.av-1 { background: #0f7a5a; } .avatar.av-2 { background: #8a3fc4; }
+.avatar.av-3 { background: #b35c00; } .avatar.av-4 { background: #b4231a; } .avatar.av-5 { background: #0b6b8a; }

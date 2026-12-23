@@ -224,6 +224,7 @@ func (a *App) funcs() template.FuncMap {
 		"priority":   func(v any) string { return PriorityLabel(intOf(v)) },
 		"priorities": func() []int { return Priorities },
 		"initials":   func(v any) string { return Initials(stringOf(v)) },
+		"tone":       func(v any) string { return tone(stringOf(v)) },
 		"taskkey":    func(v any) string { return Key(int64(intOf(v))) },
 		"duration":   func(v any) string { return FormatMinutes(intOf(v)) },
 		"markdown":   func(v any) template.HTML { return a.Markdown(stringOf(v)) },
@@ -253,4 +254,13 @@ func (a *App) funcs() template.FuncMap {
 			return m, nil
 		},
 	}
+}
+
+// tone gives each name one of six avatar colours, the same on every page.
+func tone(name string) string {
+	var n uint32
+	for _, r := range name {
+		n = n*31 + uint32(r)
+	}
+	return "av-" + strconv.Itoa(int(n%6))
 }

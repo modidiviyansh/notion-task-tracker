@@ -154,15 +154,6 @@ func Parse(line string, now time.Time) Quick {
 		}
 	}
 
-	dateMatched, dateFrom := false, len(tokens)
-	if d, ok := findDate(tokens, today); ok {
-		q.Due = d.date.Format(time.DateOnly)
-		dateMatched, dateFrom = true, d.from
-		for i := d.from; i < d.to; i++ {
-			tokens[i].used = true
-		}
-	}
-
 	lastUnused := -1
 	for i := len(tokens) - 1; i >= 0; i-- {
 		if !tokens[i].used {
@@ -175,11 +166,18 @@ func Parse(line string, now time.Time) Quick {
 		tokens[lastUnused].used = true
 	}
 
+	if d, ok := findDate(tokens, today); ok {
+		q.Due = d.date.Format(time.DateOnly)
+		for i := d.from; i < d.to; i++ {
+			tokens[i].used = true
+		}
+	}
+
 	for i := range tokens {
 		if tokens[i].used || tokens[i].word != "for" || !tokens[i].bare() {
 			continue
 		}
-		if slices.Contains(people, i+1) && atEnd(tokens, i+1) && (!dateMatched || dateFrom <= i) {
+		if slices.Contains(people, i+1) && atEnd(tokens, i+1) {
 			tokens[i].used = true
 		}
 	}

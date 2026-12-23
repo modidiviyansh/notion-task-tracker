@@ -120,6 +120,18 @@ func (s *Store) notifyComment(ctx context.Context, tx *sql.Tx, actor *core.User,
 			return err
 		}
 	}
+	var createdBy int64
+	if err := tx.QueryRowContext(ctx, `SELECT created_by FROM tasks WHERE id = ?`, taskID).Scan(&createdBy); err != nil {
+		return err
+	}
+	if !seen[createdBy] {
+		seen[createdBy] = true
+		if err := s.app.Notify(ctx, tx, core.InboxItem{
+			UserID: createdBy, ActorID: actor.ID, Kind: "task_comment", TaskID: taskID,
+		}); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

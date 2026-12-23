@@ -203,4 +203,189 @@ async function swaps() {
   assert.deepStrictEqual(seen.resent[0].children.map((i) => i.name + "=" + i.value), ["text=Order flowers", "value=1"]);
 }
 
-selects().then(sentOnce).then(swaps).then(worker).catch((e) => { console.error(e.message); process.exit(1); });
+// swap() preserves dirty fields in other forms on #main, except the submitted form.
+async function preserveTypingOnSwap() {
+  const makeField = ({ form, tagName = "TEXTAREA", name, value = "", defaultValue = "" }) => ({
+    form, tagName, id: "", name, type: tagName === "TEXTAREA" ? "textarea" : "text",
+    value, defaultValue,
+    matches: () => false, closest: () => null,
+    dispatchEvent() {},
+  });
+  const makeForm = (action) => {
+    const f = {
+      method: "post",
+      fields: [],
+      getAttribute: (n) => ({ action, "data-quick": action.endsWith("/subtasks") ? "" : null })[n] ?? null,
+      querySelector: () => null,
+      contains: (el) => f.fields.includes(el),
+    };
+    return f;
+  };
+  const oldSub = makeForm("/tasks/4/subtasks");
+  const oldSubInput = makeField({ form: oldSub, name: "text", value: "Buy paint", defaultValue: "" });
+  oldSub.fields.push(oldSubInput);
+  const oldComment = makeForm("/tasks/4/comments");
+  const oldCommentBox = makeField({ form: oldComment, name: "body", value: "Draft comment", defaultValue: "" });
+  oldComment.fields.push(oldCommentBox);
+
+  const freshSub = makeForm("/tasks/4/subtasks");
+  const freshSubInput = makeField({ form: freshSub, name: "text", value: "", defaultValue: "" });
+  freshSub.fields.push(freshSubInput);
+  const freshComment = makeForm("/tasks/4/comments");
+  const freshCommentBox = makeField({ form: freshComment, name: "body", value: "", defaultValue: "" });
+  freshComment.fields.push(freshCommentBox);
+
+  const main = {
+    contains: (el) => el === oldSub || el === oldSubInput || el === oldCommentBox,
+    querySelectorAll: (s) => (s === "input, select, textarea" ? [oldSubInput, oldCommentBox] : []),
+    replaceWith() {},
+  };
+  const fresh = {
+    querySelectorAll: (s) => (s === "input, select, textarea" ? [freshSubInput, freshCommentBox] : []),
+    querySelector: () => null,
+  };
+  const document = Object.assign(target(), {
+    documentElement: { classList: { add() {} } },
+    getElementById: (id) => (id === "main" ? main : null),
+    activeElement: null,
+    adoptNode: (node) => node,
+    dispatchEvent() {},
+    body: {},
+  });
+  const DOMParser = function () {
+    this.parseFromString = () => ({ getElementById: () => fresh, body: { classList: { contains: () => true } } });
+  };
+  const window = Object.assign(target(), { DOMParser, fetch: true, scrollX: 0, scrollY: 0, scrollTo() {} });
+  load("app.js", {
+    document, window, DOMParser, navigator: {}, URLSearchParams, CustomEvent: function () {},
+    location: { href: "", reload() {}, assign() {} },
+    fetch: async () => ({ status: 200, text: async () => "" }),
+    FormData: function () { return [["text", "Buy paint"]]; },
+    setTimeout, clearTimeout,
+  });
+  document.emit("submit", {
+    target: oldSub, submitter: null, timeStamp: 1, preventDefault() {},
+  });
+  await tick();
+  assert.strictEqual(freshCommentBox.value, "Draft comment", "unsent comment must survive quick subtask add");
+  assert.strictEqual(freshSubInput.value, "", "submitted form must stay reset");
+}
+
+// UpAdd: ?upadd=1 keeps Add another checked, copies ok flash, forwards panel base, and includes pickers in preview.
+async function upaddDialog() {
+  const previewURLs = [];
+  const makeEl = (id, extra) => Object.assign(target(), {
+    id, value: "", textContent: "", innerHTML: "", checked: false, open: false, children: [],
+    append(c) { this.children.push(c); },
+    appendChild(c) { this.children.push(c); },
+    focus() {},
+  }, extra);
+  const dialog = makeEl("upadd", { showModal() { this.open = true; }, close() { this.open = false; this.emit("close"); } });
+  const input = makeEl("upadd-text");
+  const preview = makeEl("upadd-preview");
+  const due = makeEl("upadd-due");
+  const assignee = makeEl("upadd-assignee");
+  const priority = makeEl("upadd-priority");
+  const addNext = makeEl("upadd-next");
+  const another = makeEl("upadd-another");
+  const status = makeEl("upadd-status");
+  const okFlash = { cloneNode: () => ({ textContent: "Added UP-9." }) };
+  const els = {
+    upadd: dialog, "upadd-text": input, "upadd-preview": preview, "upadd-due": due,
+    "upadd-assignee": assignee, "upadd-priority": priority, "upadd-next": addNext,
+    "upadd-another": another, "upadd-status": status,
+  };
+  const document = Object.assign(target(), {
+    documentElement: { classList: { add() {} } },
+    getElementById: (id) => els[id] || null,
+    querySelector: (s) => (s === "#main > .flash.flash-ok" ? okFlash : null),
+    createElement: (tag) => ({ tag, value: "", textContent: "" }),
+  });
+  const window = Object.assign(target(), { DOMParser: true, fetch: true });
+  load("app.js", {
+    document, window, navigator: {}, URLSearchParams,
+    history: { state: { updeskPanel: "/tasks/5", base: "/board?project=2", depth: 1 }, replaceState() {} },
+    location: { href: "https://updesk.example.com/board?project=2&upadd=1", pathname: "/board", search: "?project=2&upadd=1", hash: "" },
+    fetch: (url) => { previewURLs.push(url); return Promise.resolve({ ok: true, redirected: false, text: async () => "ok" }); },
+    AbortController: function () { this.signal = {}; this.abort = () => {}; },
+    FormData: function () { return []; },
+    setTimeout, clearTimeout,
+  });
+  assert(dialog.open, "upadd=1 opens dialog");
+  assert(another.checked, "upadd=1 keeps Add another ticked");
+  assert.strictEqual(status.children.length, 1, "Added UP-n flash is shown inside dialog");
+  assert.strictEqual(addNext.value, "/board?project=2", "next carries underlying list when panel is open");
+
+  input.value = "Call printer";
+  due.value = "2026-04-05";
+  due.emit("change");
+  await new Promise((r) => setTimeout(r, 250));
+  assert(previewURLs.some((u) => u.includes("text=Call+printer") && u.includes("due=2026-04-05")),
+    "preview URL should include pickers: " + JSON.stringify(previewURLs));
+
+  dialog.close();
+  assert(!another.checked, "closing dialog resets Add another");
+  assert.strictEqual(status.textContent, "", "closing dialog clears status");
+}
+
+// swap() preserves dirty /hours/day sheet fields even if the first task_id row changes.
+async function preserveHoursSheetOnSwap() {
+  const makeSheet = (taskIds, vals) => {
+    const f = {
+      method: "post",
+      fields: [],
+      getAttribute: (n) => (n === "action" ? "/hours/day" : null),
+      querySelector: (s) => (s === 'input[name="task_id"]' && taskIds.length ? { value: taskIds[0] } : null),
+      contains: (el) => f.fields.includes(el),
+    };
+    vals.forEach((v) => {
+      f.fields.push({
+        form: f, tagName: "INPUT", id: "", name: v.name, type: "text",
+        value: v.value, defaultValue: v.def || "",
+        matches: () => false, closest: () => null, dispatchEvent() {},
+      });
+    });
+    return f;
+  };
+  const undoForm = {
+    method: "post",
+    getAttribute: (n) => ({ "data-quick": "", action: "/tasks/1/set" })[n] ?? null,
+    querySelector: (s) => (s === 'input[name="field"]' ? { value: "status" } : null),
+    contains: () => false,
+  };
+  const oldSheet = makeSheet(["10", "11"], [{ name: "task_hours_11", value: "2.5", def: "" }]);
+  const freshSheet = makeSheet(["11"], [{ name: "task_hours_11", value: "", def: "" }]);
+  const main = {
+    contains: (el) => oldSheet.contains(el),
+    querySelectorAll: (s) => (s === "input, select, textarea" ? oldSheet.fields : []),
+    replaceWith() {},
+  };
+  const fresh = {
+    querySelectorAll: (s) => (s === "input, select, textarea" ? freshSheet.fields : []),
+    querySelector: () => null,
+  };
+  const document = Object.assign(target(), {
+    documentElement: { classList: { add() {} } },
+    getElementById: (id) => (id === "main" ? main : null),
+    activeElement: null,
+    adoptNode: (node) => node,
+    dispatchEvent() {},
+    body: {},
+  });
+  const DOMParser = function () {
+    this.parseFromString = () => ({ getElementById: () => fresh, body: { classList: { contains: () => true } } });
+  };
+  const window = Object.assign(target(), { DOMParser, fetch: true, scrollX: 0, scrollY: 0, scrollTo() {} });
+  load("app.js", {
+    document, window, DOMParser, navigator: {}, URLSearchParams, CustomEvent: function () {},
+    location: { href: "", reload() {}, assign() {} },
+    fetch: async () => ({ status: 200, text: async () => "" }),
+    FormData: function () { return [["field", "status"]]; },
+    setTimeout, clearTimeout,
+  });
+  document.emit("submit", { target: undoForm, submitter: null, timeStamp: 1, preventDefault() {} });
+  await tick();
+  assert.strictEqual(freshSheet.fields[0].value, "2.5", "/hours/day typing must survive swap when first task_id changes");
+}
+
+selects().then(sentOnce).then(swaps).then(preserveTypingOnSwap).then(preserveHoursSheetOnSwap).then(upaddDialog).then(worker).catch((e) => { console.error(e.message); process.exit(1); });

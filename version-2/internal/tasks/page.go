@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -323,6 +324,25 @@ func (f *feature) update(w http.ResponseWriter, r *http.Request, u *core.User) {
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
+var (
+	listBulletRE = regexp.MustCompile(`^[-*•–—]\s+`)
+	listNumberRE = regexp.MustCompile(`^[0-9]{1,3}[.)]\s+`)
+	listCheckRE  = regexp.MustCompile(`^\[[ xX]?\]\s+`)
+)
+
+func stripListMarker(s string) string {
+	s = strings.TrimSpace(s)
+	if loc := listBulletRE.FindStringIndex(s); loc != nil {
+		s = strings.TrimSpace(s[loc[1]:])
+	} else if loc := listNumberRE.FindStringIndex(s); loc != nil {
+		s = strings.TrimSpace(s[loc[1]:])
+	}
+	if loc := listCheckRE.FindStringIndex(s); loc != nil {
+		s = strings.TrimSpace(s[loc[1]:])
+	}
+	return s
+}
+
 // addSubtask is the add-in-place box; it reads the same words as UpAdd, and
 // creates one subtask per non-empty pasted line.
 func (f *feature) addSubtask(w http.ResponseWriter, r *http.Request, u *core.User) {
@@ -340,7 +360,7 @@ func (f *feature) addSubtask(w http.ResponseWriter, r *http.Request, u *core.Use
 	next := r.PostFormValue("next")
 	var lines []string
 	for _, s := range strings.Split(unix(raw), "\n") {
-		if s = strings.TrimSpace(s); s != "" {
+		if s = stripListMarker(s); s != "" {
 			lines = append(lines, s)
 		}
 	}

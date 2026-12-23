@@ -20,6 +20,8 @@ type dayRow struct {
 	Minutes       int
 	Hours         string
 	Note          string
+	WasHours      string
+	WasNote       string
 	Seen          bool // false if the viewer lost sight of a logged task
 	Title         string
 	Status        string
@@ -162,6 +164,7 @@ func (h *handler) loadDay(r *http.Request, u *core.User, dayStr string) (dayData
 			return d, err
 		}
 		row.Hours = formatHours(row.Minutes)
+		row.WasHours, row.WasNote = row.Hours, row.Note
 		if !row.Seen {
 			row.Title, row.Status, row.Priority = "", "", 0
 			row.ParentID, row.ParentTitle, row.ParentVisible = 0, "", false
@@ -443,6 +446,15 @@ func (h *handler) saveDay(w http.ResponseWriter, r *http.Request, u *core.User) 
 			}
 			seenEntry[eid] = true
 
+			rawHours := strings.TrimSpace(r.PostFormValue("entry_hours_" + rawID))
+			rawNote := r.PostFormValue("entry_note_" + rawID)
+			hasWas := r.PostForm.Has("was_entry_hours_"+rawID) || r.PostForm.Has("was_entry_note_"+rawID)
+			wasHours := strings.TrimSpace(r.PostFormValue("was_entry_hours_" + rawID))
+			wasNote := r.PostFormValue("was_entry_note_" + rawID)
+			if hasWas && rawHours == wasHours && rawNote == wasNote {
+				continue
+			}
+
 			var taskID int64
 			var entryDay string
 			var curMin int
@@ -455,9 +467,20 @@ func (h *handler) saveDay(w http.ResponseWriter, r *http.Request, u *core.User) 
 			if err != nil {
 				return err
 			}
-
-			rawHours := strings.TrimSpace(r.PostFormValue("entry_hours_" + rawID))
-			rawNote := r.PostFormValue("entry_note_" + rawID)
+			if hasWas {
+				wasMin, werr := parseMinutes(wasHours)
+				cleanWasNote, nerr := cleanNote(wasNote)
+				if werr != nil || nerr != nil || wasMin != curMin || cleanWasNote != curNote {
+					canSee, serr := store.CanSee(ctx, tx, u, taskID)
+					if serr != nil {
+						return serr
+					}
+					if !canSee {
+						return errNotFound
+					}
+					return refusal("Your hours for " + core.Key(taskID) + " changed since you opened this page. Reload to see the latest.")
+				}
+			}
 			if rawHours == "" {
 				if _, err := tx.ExecContext(ctx, `DELETE FROM time_entries WHERE id = ? AND user_id = ?`, eid, u.ID); err != nil {
 					return err
@@ -522,6 +545,14 @@ func (h *handler) saveDay(w http.ResponseWriter, r *http.Request, u *core.User) 
 			minutes, err := parseMinutes(rawHours)
 			if err != nil {
 				return err
+			}
+			var existing int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM time_entries WHERE user_id = ? AND task_id = ? AND day = ?`,
+				u.ID, tid, dayStr).Scan(&existing); err != nil {
+				return err
+			}
+			if existing > 0 {
+				return refusal("Hours for " + core.Key(tid) + " were already logged on that day. Reload to edit them.")
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO time_entries (user_id, task_id, day, minutes, note, created_at)
 				VALUES (?,?,?,?,?,?)`, u.ID, tid, dayStr, minutes, note, nowStamp); err != nil {

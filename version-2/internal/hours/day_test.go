@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -319,10 +320,10 @@ func TestDailyOneSaveValidationAndAtomicity(t *testing.T) {
 
 func TestDailyDayLimitHoldsUnderConcurrency(t *testing.T) {
 	e := setup(t)
-	id := e.task("Rush", 0, e.Member)
-	tid := strconv.FormatInt(id, 10)
 	reqs := make([]*http.Request, 8)
 	for i := range reqs {
+		id := e.task("Rush "+strconv.Itoa(i), 0, e.Member)
+		tid := strconv.FormatInt(id, 10)
 		f := url.Values{"day": {today}, "task_id": {tid}, "task_hours_" + tid: {"7"}}
 		reqs[i] = e.Request(e.Member, http.MethodPost, "/hours/day", strings.NewReader(f.Encode()))
 		reqs[i].Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -338,6 +339,115 @@ func TestDailyDayLimitHoldsUnderConcurrency(t *testing.T) {
 	wg.Wait()
 	if got := e.minutes(e.Member); got != 3*7*60 {
 		t.Fatalf("minutes = %d, want 1260", got)
+	}
+}
+
+func TestDailyStaleSheetSkipsUnchangedAndRefusesDuplicates(t *testing.T) {
+	e := setup(t)
+	s := store.New(e.App)
+	ctx := context.Background()
+
+	t1 := e.task("Task one", 0, e.Member)
+	t2 := e.task("Task two", 0, e.Member)
+	t3 := e.task("Task three", 0, e.Member)
+	if err := s.SetToday(ctx, e.Member, t3, true); err != nil {
+		t.Fatal(err)
+	}
+	e.post(e.Member, "/hours", entryForm(t1, today, "1", "initial-one"), "ok")
+	e.post(e.Member, "/hours", entryForm(t2, today, "2", "initial-two"), "ok")
+	e1 := strconv.Itoa(e.count(`SELECT min(id) FROM time_entries WHERE user_id = ?`, e.Member.ID))
+	e2 := strconv.Itoa(e.count(`SELECT max(id) FROM time_entries WHERE user_id = ?`, e.Member.ID))
+
+	// Rendered page posts was_entry_hours_* and was_entry_note_*.
+	page := e.page(e.Member, "/hours")
+	for _, want := range []string{
+		`name="was_entry_hours_` + e1 + `" value="1"`,
+		`name="was_entry_note_` + e1 + `" value="initial-one"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("day page lacks %q", want)
+		}
+	}
+
+	// Meanwhile in another tab, e1 is updated to 4h "newer-one" and t3 is logged for 1:30.
+	if _, err := e.DB.Exec(`UPDATE time_entries SET minutes = 240, note = 'newer-one' WHERE id = ?`, e1); err != nil {
+		t.Fatal(err)
+	}
+	e.post(e.Member, "/hours", entryForm(t3, today, "1:30", "tab2"), "ok")
+
+	// 1. Stale sheet edits e2 only, leaving e1 untouched: e1 is skipped and NOT reverted to 1h.
+	e.post(e.Member, "/hours/day", url.Values{
+		"day":                   {today},
+		"entry_id":              {e1, e2},
+		"was_entry_hours_" + e1: {"1"},
+		"was_entry_note_" + e1:  {"initial-one"},
+		"entry_hours_" + e1:     {"1"},
+		"entry_note_" + e1:      {"initial-one"},
+		"was_entry_hours_" + e2: {"2"},
+		"was_entry_note_" + e2:  {"initial-two"},
+		"entry_hours_" + e2:     {"2:30"},
+		"entry_note_" + e2:      {"edited-two"},
+		"task_id":               {strconv.FormatInt(t3, 10)},
+		"task_hours_" + strconv.FormatInt(t3, 10): {""},
+		"task_note_" + strconv.FormatInt(t3, 10):  {""},
+	}, "ok")
+	var m1, m2 int
+	var n1, n2 string
+	_ = e.RDB.QueryRow(`SELECT minutes, note FROM time_entries WHERE id = ?`, e1).Scan(&m1, &n1)
+	_ = e.RDB.QueryRow(`SELECT minutes, note FROM time_entries WHERE id = ?`, e2).Scan(&m2, &n2)
+	if m1 != 240 || n1 != "newer-one" {
+		t.Errorf("unchanged stale row reverted e1 to (%d, %q)", m1, n1)
+	}
+	if m2 != 150 || n2 != "edited-two" {
+		t.Errorf("e2 not updated: (%d, %q)", m2, n2)
+	}
+
+	// 2. Stale sheet tries to insert a new row for t3 (already logged in tab 2): refused, no duplicate.
+	t3s := strconv.FormatInt(t3, 10)
+	shows(t, e.Post(e.Member, "/hours/day", url.Values{
+		"day":               {today},
+		"task_id":           {t3s},
+		"task_hours_" + t3s: {"1"},
+		"task_note_" + t3s:  {"dup"},
+	}), "already logged on that day")
+	if got := e.count(`SELECT count(*) FROM time_entries WHERE user_id = ? AND task_id = ? AND day = ?`, e.Member.ID, t3, today); got != 1 {
+		t.Errorf("duplicate entry inserted for t3: count=%d", got)
+	}
+
+	// 3. Stale sheet tries to edit e1 using old was_entry_* after tab 2 changed e1: refused.
+	shows(t, e.Post(e.Member, "/hours/day", url.Values{
+		"day":                   {today},
+		"entry_id":              {e1},
+		"was_entry_hours_" + e1: {"1"},
+		"was_entry_note_" + e1:  {"initial-one"},
+		"entry_hours_" + e1:     {"3"},
+		"entry_note_" + e1:      {"stale-overwrite"},
+	}), "changed since you opened this page")
+	_ = e.RDB.QueryRow(`SELECT minutes, note FROM time_entries WHERE id = ?`, e1).Scan(&m1, &n1)
+	if m1 != 240 || n1 != "newer-one" {
+		t.Errorf("stale edit overwrote e1: (%d, %q)", m1, n1)
+	}
+
+	// 4. Concurrent identical submissions for the same unlogged task only insert once.
+	t4 := e.task("Task four", 0, e.Member)
+	t4s := strconv.FormatInt(t4, 10)
+	reqs := make([]*http.Request, 6)
+	for i := range reqs {
+		f := url.Values{"day": {today}, "task_id": {t4s}, "task_hours_" + t4s: {"1"}}
+		reqs[i] = e.Request(e.Member, http.MethodPost, "/hours/day", strings.NewReader(f.Encode()))
+		reqs[i].Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	var wg sync.WaitGroup
+	for _, r := range reqs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			e.Serve(r)
+		}()
+	}
+	wg.Wait()
+	if got := e.count(`SELECT count(*) FROM time_entries WHERE user_id = ? AND task_id = ? AND day = ?`, e.Member.ID, t4, today); got != 1 {
+		t.Errorf("concurrent same-task day save inserted %d rows, want 1", got)
 	}
 }
 
@@ -516,4 +626,96 @@ func TestDailyPermissions(t *testing.T) {
 		"task_hours_" + strconv.FormatInt(shared, 10): {""},
 		"task_hours_" + strconv.FormatInt(myTask, 10): {"0:30"},
 	}, "ok")
+}
+
+func TestDailySheetScript(t *testing.T) {
+	e := setup(t)
+	if res := e.Get(nil, "/static/hours/hours.js"); res.Code != http.StatusOK {
+		t.Fatalf("/static/hours/hours.js: %d", res.Code)
+	}
+	if body := e.page(e.Member, "/hours"); !strings.Contains(body, "/static/hours/hours.js?v=") {
+		t.Error("daily hours page lacks hours.js")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	script := `
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+function target() {
+  const on = {};
+  return {
+    addEventListener(type, f) { (on[type] = on[type] || []).push(f); },
+    emit(type, e) { (on[type] || []).forEach((f) => f(e || {})); },
+  };
+}
+async function run(saveStatus) {
+  let fetches = 0, submitted = 0, alerted = "";
+  const input = { type: "text", name: "task_hours_1", value: "2", defaultValue: "" };
+  const sheet = {
+    method: "post",
+    getAttribute: (n) => (n === "action" ? "/hours/day" : null),
+    querySelectorAll: () => [input],
+    querySelector: () => null,
+    submit() {},
+  };
+  const addForm = {
+    method: "post",
+    getAttribute: (n) => (n === "action" ? "/hours" : null),
+    submit() { submitted++; },
+  };
+  const box = { textContent: "", setAttribute() {} };
+  const main = {
+    querySelector: (s) => (s === "[data-hours-sheet-error]" ? box : null),
+    prepend() {},
+  };
+  const doc = Object.assign(target(), {
+    querySelector: (s) => (s === "form.hours-sheet" ? sheet : null),
+    getElementById: (id) => (id === "main" ? main : null),
+    createElement: () => box,
+  });
+  const win = Object.assign(target(), {
+    confirm: () => true,
+    DOMParser: function () {
+      this.parseFromString = () => ({ querySelector: () => ({ textContent: "Bad hours" }) });
+    },
+    fetch: true,
+    scrollTo() {},
+  });
+  vm.runInNewContext(fs.readFileSync("static/hours.js", "utf8"), {
+    document: doc,
+    window: win,
+    DOMParser: win.DOMParser,
+    FormData: function () { return [["day", "2026-01-14"]]; },
+    URLSearchParams,
+    fetch: async () => { fetches++; return { ok: saveStatus < 400, status: saveStatus, text: async () => "<main></main>" }; },
+  });
+  const unload = { defaultPrevented: false, returnValue: undefined, preventDefault() { this.defaultPrevented = true; } };
+  win.emit("beforeunload", unload);
+  assert(unload.defaultPrevented, "beforeunload must warn when sheet has unsaved edits");
+
+  let prevented = false, stopped = false;
+  doc.emit("submit", {
+    target: addForm, submitter: null, defaultPrevented: false,
+    preventDefault() { prevented = true; }, stopPropagation() { stopped = true; },
+  });
+  assert(prevented && stopped, "dirty sheet intercepts Add");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(fetches, 1, "sheet must be saved first");
+  if (saveStatus < 400) {
+    assert.strictEqual(submitted, 1, "Add runs after sheet saves");
+  } else {
+    assert.strictEqual(submitted, 0, "Add must not run when sheet save fails");
+    assert.strictEqual(box.textContent, "Bad hours", "clear error must be shown");
+  }
+  alerted = box.textContent;
+  return alerted;
+}
+run(200).then(() => run(400)).catch((e) => { console.error(e); process.exit(1); });
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
 }

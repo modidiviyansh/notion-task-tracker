@@ -224,7 +224,7 @@ func userNames(ctx context.Context, q Querier, ids []int64) ([]string, error) {
 		`SELECT name FROM users WHERE id IN (`+in+`) ORDER BY name COLLATE NOCASE, id`, args...)
 }
 
-func (s *Store) sendUrgentAlert(ctx context.Context, a urgentAlert) {
+func formatUrgentLine(a urgentAlert) string {
 	owner := "no owner"
 	if len(a.Owners) > 0 {
 		owner = strings.Join(a.Owners[:min(len(a.Owners), 3)], ", ")
@@ -236,9 +236,31 @@ func (s *Store) sendUrgentAlert(ctx context.Context, a urgentAlert) {
 	if len(title) > 80 {
 		title = append(title[:79], '…')
 	}
-	msg := fmt.Sprintf("*Urgent task assigned:* <%s/tasks/%d|%s> %s (%s)",
-		s.app.Config.BaseURL, a.TaskID, core.Key(a.TaskID), core.ChatEscape(string(title)), core.ChatEscape(owner))
-	s.app.Chat(context.WithoutCancel(ctx), msg)
+	return core.ChatEscape(string(title)) + " (" + core.ChatEscape(owner) + ")"
+}
+
+func (s *Store) sendUrgentAlerts(alerts []urgentAlert) {
+	if len(alerts) == 0 {
+		return
+	}
+	if len(alerts) == 1 {
+		a := alerts[0]
+		msg := fmt.Sprintf("*Urgent task assigned:* <%s/tasks/%d|%s> %s",
+			s.app.Config.BaseURL, a.TaskID, core.Key(a.TaskID), formatUrgentLine(a))
+		s.app.ChatAsync(msg)
+		return
+	}
+	const maxBatchLines = 15
+	var b strings.Builder
+	fmt.Fprintf(&b, "*%d urgent tasks assigned:*\n", len(alerts))
+	for _, a := range alerts[:min(len(alerts), maxBatchLines)] {
+		fmt.Fprintf(&b, "• <%s/tasks/%d|%s> %s\n",
+			s.app.Config.BaseURL, a.TaskID, core.Key(a.TaskID), formatUrgentLine(a))
+	}
+	if more := len(alerts) - maxBatchLines; more > 0 {
+		fmt.Fprintf(&b, "and %d more\n", more)
+	}
+	s.app.ChatAsync(strings.TrimSpace(b.String()))
 }
 
 func (s *Store) insertTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now time.Time, n NewTask, people []int64) (int64, *urgentAlert, error) {
@@ -345,9 +367,7 @@ func (s *Store) CreateMany(ctx context.Context, u *core.User, items []NewTask) (
 	if err != nil {
 		return nil, err
 	}
-	for _, a := range alerts {
-		s.sendUrgentAlert(ctx, a)
-	}
+	s.sendUrgentAlerts(alerts)
 	return ids, nil
 }
 
@@ -535,7 +555,7 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 		return nil
 	})
 	if err == nil && alert != nil {
-		s.sendUrgentAlert(ctx, *alert)
+		s.sendUrgentAlerts([]urgentAlert{*alert})
 	}
 	return err
 }

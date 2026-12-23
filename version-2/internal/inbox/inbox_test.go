@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -253,4 +254,138 @@ func nullStr(s string) any {
 		return nil
 	}
 	return s
+}
+
+func TestInboxDemotedManagerHidesUnapprovedLeaveDates(t *testing.T) {
+	e := setup(t)
+	now := core.Stamp(e.Now())
+	mgr := e.AddManager("Tara Lead", "tara@example.com")
+
+	addLeave := func(userID int64, status, start, end string) int64 {
+		res, err := e.DB.Exec(`INSERT INTO leave_requests (user_id, kind, start_date, end_date, reason, status, created_at)
+			VALUES (?, 'casual', ?, ?, 'private-reason', ?, ?)`, userID, start, end, status, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		if _, err := e.DB.Exec(`INSERT INTO inbox (user_id, actor_id, kind, leave_id, created_at)
+			VALUES (?, ?, 'leave_asked', ?, ?)`, mgr.ID, userID, id, now); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	addLeave(e.Member.ID, "pending", "2026-12-25", "2026-12-26")
+	addLeave(e.Member.ID, "rejected", "2026-12-28", "2026-12-29")
+	addLeave(e.Other.ID, "approved", "2026-12-30", "2026-12-31")
+	// Own leave request owned by mgr.
+	res, err := e.DB.Exec(`INSERT INTO leave_requests (user_id, kind, start_date, end_date, reason, status, created_at)
+		VALUES (?, 'sick', '2026-12-21', '2026-12-22', 'self', 'rejected', ?)`, mgr.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownID, _ := res.LastInsertId()
+	if _, err := e.DB.Exec(`INSERT INTO inbox (user_id, actor_id, kind, leave_id, created_at)
+		VALUES (?, ?, 'leave_rejected', ?, ?)`, mgr.ID, e.Admin.ID, ownID, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// While a team manager, mgr sees all dates.
+	before := e.Get(mgr, "/inbox").Body.String()
+	for _, want := range []string{"25 Dec to 26 Dec", "28 Dec to 29 Dec", "30 Dec to 31 Dec", "21 Dec to 22 Dec"} {
+		if !strings.Contains(before, want) {
+			t.Fatalf("manager before demotion lacks %q", want)
+		}
+	}
+
+	// Demote mgr to member.
+	if _, err := e.DB.Exec(`UPDATE users SET is_manager = 0 WHERE id = ?`, mgr.ID); err != nil {
+		t.Fatal(err)
+	}
+	mgr.IsManager = false
+
+	after := e.Get(mgr, "/inbox").Body.String()
+	for _, secret := range []string{"25 Dec to 26 Dec", "28 Dec to 29 Dec"} {
+		if strings.Contains(after, secret) {
+			t.Errorf("demoted manager still saw unapproved leave dates %q", secret)
+		}
+	}
+	for _, allowed := range []string{"30 Dec to 31 Dec", "21 Dec to 22 Dec"} {
+		if !strings.Contains(after, allowed) {
+			t.Errorf("demoted manager lost allowed leave dates %q", allowed)
+		}
+	}
+}
+
+func TestInboxLinkMarksReadViaPost(t *testing.T) {
+	e := setup(t)
+	if res := e.Get(nil, "/static/inbox/inbox.js"); res.Code != http.StatusOK {
+		t.Fatalf("/static/inbox/inbox.js: %d", res.Code)
+	}
+	if body := e.Get(e.Member, "/inbox").Body.String(); !strings.Contains(body, "/static/inbox/inbox.js?v=") {
+		t.Error("inbox page lacks inbox.js")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	script := `
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+function target() {
+  const on = {};
+  return {
+    addEventListener(type, f) { (on[type] = on[type] || []).push(f); },
+    emit(type, e) { (on[type] || []).forEach((f) => f(e || {})); },
+  };
+}
+async function run() {
+  const calls = [];
+  let assigned = "";
+  const readForm = { getAttribute: (n) => (n === "action" ? "/inbox/7/read" : null), removed: false, remove() { this.removed = true; } };
+  const row = {
+    classList: { set: new Set(["is-unread"]), remove(c) { this.set.delete(c); } },
+    querySelector: (s) => (s.includes("/read") ? readForm : null),
+  };
+  const link = {
+    href: "https://updesk.example.com/leave",
+    closest: (s) => (s.includes("a[href]") ? link : s.includes(".inbox-row") ? row : null),
+  };
+  const badge = { textContent: "1", removed: false, remove() { this.removed = true; } };
+  const bell = {
+    classList: { remove() {} },
+    querySelector: () => badge,
+    setAttribute() {},
+  };
+  const doc = Object.assign(target(), {
+    querySelector: (s) => (s === ".toolbar .bell" ? bell : null),
+  });
+  vm.runInNewContext(fs.readFileSync("static/inbox.js", "utf8"), {
+    document: doc,
+    location: { assign(u) { assigned = u; } },
+    FormData: function () { return [["next", "/inbox"]]; },
+    URLSearchParams,
+    fetch: async (url, opts) => { calls.push({ url, method: opts.method, keepalive: opts.keepalive }); return { ok: true }; },
+  });
+  let prevented = false;
+  doc.emit("click", { button: 0, defaultPrevented: false, target: link, preventDefault() { prevented = true; } });
+  assert(prevented, "normal click awaits POST read before navigating");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepStrictEqual(calls, [{ url: "/inbox/7/read", method: "POST", keepalive: true }]);
+  assert.strictEqual(assigned, "https://updesk.example.com/leave");
+
+  // When panel already prevented navigation, row & bell update in place and POST still fires.
+  doc.emit("click", { button: 0, defaultPrevented: true, target: link, preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(calls.length, 2);
+  assert(!row.classList.set.has("is-unread"));
+  assert(readForm.removed);
+  assert(badge.removed);
+}
+run().catch((e) => { console.error(e); process.exit(1); });
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
 }

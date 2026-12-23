@@ -136,7 +136,7 @@ func New(cfg Config) (*App, error) {
 
 func (a *App) dbPath() string { return filepath.Join(a.Config.DataDir, "updesk.db") }
 
-// Flush waits for emails still being sent.
+// Flush waits for emails and Chat messages still being sent.
 func (a *App) Flush() { a.sends.Wait() }
 
 // Close waits for pending sends and closes the database.

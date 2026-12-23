@@ -368,13 +368,21 @@ func (f *feature) pickForToday(w http.ResponseWriter, r *http.Request, u *core.U
 // applyPickers overlays UpAdd's explicit pickers onto the parsed draft so a
 // chosen picker value always wins over what the text says.
 func (f *feature) applyPickers(w http.ResponseWriter, r *http.Request, u *core.User, d *draft) bool {
-	if due := strings.TrimSpace(r.PostFormValue("due")); due != "" {
+	if err := f.applyPickerValues(r.Context(), r.PostFormValue("due"), r.PostFormValue("priority"), r.PostFormValue("assignee"), d); err != nil {
+		f.fail(w, r, u, err)
+		return false
+	}
+	return true
+}
+
+func (f *feature) applyPickerValues(ctx context.Context, due, pri, who string, d *draft) error {
+	if due = strings.TrimSpace(due); due != "" {
 		d.Due = due
 	}
-	if pri := strings.TrimSpace(r.PostFormValue("priority")); pri != "" {
+	if pri = strings.TrimSpace(pri); pri != "" {
 		d.Priority = priorityOf(pri)
 	}
-	if who := strings.TrimSpace(r.PostFormValue("assignee")); who != "" {
+	if who = strings.TrimSpace(who); who != "" {
 		id := number(who)
 		switch {
 		case id == 0 && who != "0":
@@ -383,20 +391,19 @@ func (f *feature) applyPickers(w http.ResponseWriter, r *http.Request, u *core.U
 			d.Assignees = []int64{}
 			d.People = nil
 		default:
-			person, err := f.store.UserByID(r.Context(), id)
+			person, err := f.store.UserByID(ctx, id)
 			switch {
 			case errors.Is(err, store.ErrNotFound) || err == nil && !person.Active:
 				d.Problems = append(d.Problems, "That person is not on the team.")
 			case err != nil:
-				f.fail(w, r, u, err)
-				return false
+				return err
 			default:
 				d.Assignees = []int64{person.ID}
 				d.People = []string{person.Name}
 			}
 		}
 	}
-	return true
+	return nil
 }
 
 // quick is UpAdd and My day's "add a task for today" (today=1): it saves the line
@@ -418,7 +425,13 @@ func (f *feature) quick(w http.ResponseWriter, r *http.Request, u *core.User) {
 		message += ", for " + strings.Join(d.People, " and ")
 	}
 	f.app.Flash(w, "ok", message+".")
-	to := f.cameFrom(r)
+	to := ""
+	if next := r.PostFormValue("next"); next != "" {
+		to = core.SafeNext(next)
+	}
+	if to == "" {
+		to = f.cameFrom(r)
+	}
 	if to == "" {
 		to = taskPath(id)
 	}
@@ -460,14 +473,27 @@ func (f *feature) cameFrom(r *http.Request) string {
 
 // preview shows what UpAdd understood, while it is being typed.
 func (f *feature) preview(w http.ResponseWriter, r *http.Request, u *core.User) {
-	line := strings.TrimSpace(r.URL.Query().Get("text"))
+	q := r.URL.Query()
+	line := strings.TrimSpace(q.Get("text"))
 	if line == "" || len(line) > maxLine {
 		return
 	}
 	d, err := f.resolve(r.Context(), line)
+	if err == nil {
+		err = f.applyPickerValues(r.Context(), q.Get("due"), q.Get("priority"), q.Get("assignee"), &d)
+	}
 	if err != nil {
 		f.fail(w, r, u, err)
 		return
+	}
+	if d.Due != "" {
+		if _, err := core.ParseDay(d.Due); err != nil {
+			d.Due = ""
+			d.Problems = append(d.Problems, "That is not a date.")
+		}
+	}
+	if d.Priority < 0 || d.Priority > 4 {
+		d.Priority = 0
 	}
 	f.views.Fragment(w, r, "task-preview", d)
 }

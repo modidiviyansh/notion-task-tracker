@@ -46,6 +46,7 @@
       <summary>Owners ({{len .Task.Assignees}})</summary>
       <form method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
         <input type="hidden" name="field" value="assignees">
+        <input type="hidden" name="was_assignees" value="{{.Was.Assignees}}">
         <input type="hidden" name="next" value="{{$next}}">
         <div class="people">{{range .People}}<label><input type="checkbox" name="assignee" value="{{.ID}}"{{if .On}} checked{{end}}> {{.Name}}</label>{{end}}</div>
       </form>

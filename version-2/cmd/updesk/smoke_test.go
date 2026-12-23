@@ -621,6 +621,7 @@ func TestTheWholeProduct(t *testing.T) {
 
 	// Inbox and Chat alerts: Mira has unread items, marks one and then all read;
 	// Chat received urgent task + leave requests without leave kind/reason.
+	w.app.Flush()
 	w.mu.Lock()
 	allChats := strings.Join(w.chats, "\n")
 	w.mu.Unlock()

@@ -1,9 +1,16 @@
+{{define "head"}}<link rel="stylesheet" href="{{asset "hours/hours.css"}}">{{end}}
+
 {{define "content"}}
 {{$d := .Data}}
 <header class="page-head">
   <div><p class="kicker">UpHours</p><h1>Time well <em>spent.</em></h1></div>
   {{if .User.IsLead}}<div class="row"><a class="btn" href="/hours/approvals">Approvals{{if .User.IsAdmin}} and export{{end}}{{if $d.Waiting}} <span class="pill pill-warn">{{$d.Waiting}}</span>{{end}}</a></div>{{end}}
 </header>
+
+<nav class="tabs" aria-label="Hours views">
+  <a href="/hours">Day</a>
+  <a href="/hours?week={{$d.Week}}" aria-current="page">Week</a>
+</nav>
 
 {{with $d.Typed.Error}}<p class="flash flash-error" role="alert">{{.}}</p>{{end}}
 
@@ -20,7 +27,7 @@
 
 <section class="card">
   <div class="table-wrap"><table class="table">
-    <thead><tr>{{range $d.Days}}<th class="right">{{weekday .Day}}<br>{{date .Day}}</th>{{end}}<th class="right">Total</th></tr></thead>
+    <thead><tr>{{range $d.Days}}<th class="right">{{if le .Day $d.Today}}<a href="/hours?day={{.Day}}">{{weekday .Day}}<br>{{date .Day}}</a>{{else}}{{weekday .Day}}<br>{{date .Day}}{{end}}</th>{{end}}<th class="right">Total</th></tr></thead>
     <tbody><tr>{{range $d.Days}}<td class="num">{{if .Minutes}}{{duration .Minutes}}{{else}}<span class="muted">0</span>{{end}}</td>{{end}}<td class="num"><strong>{{duration $d.Total}}</strong></td></tr></tbody>
   </table></div>
 </section>
@@ -57,11 +64,11 @@
     <thead><tr><th>Day</th><th>Task</th><th>Note</th><th class="right">Time</th><th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
     {{range $d.Entries}}<tr>
-      <td class="nowrap mono">{{weekday .Day}} {{date .Day}}</td>
+      <td class="nowrap mono"><a href="/hours?day={{.Day}}">{{weekday .Day}} {{date .Day}}</a></td>
       <td>{{if .Seen}}<a href="/tasks/{{.TaskID}}"><span class="key">{{taskkey .TaskID}}</span> {{.Title}}</a>{{else}}<span class="muted">A task no longer shared with you</span>{{end}}</td>
       <td>{{.Note}}</td>
       <td class="num">{{duration .Minutes}}</td>
-      <td class="right">{{if not $d.Sheet.Locked}}<form method="post" action="/hours/{{.ID}}/delete"><button class="btn btn-sm btn-ghost" data-confirm="Remove this entry?">Remove</button></form>{{end}}</td>
+      <td class="right"><div class="row end">{{if not $d.Sheet.Locked}}{{if .Seen}}<a class="btn btn-sm btn-ghost" href="/hours?day={{.Day}}">Edit</a>{{end}}<form method="post" action="/hours/{{.ID}}/delete"><button class="btn btn-sm btn-ghost" data-confirm="Remove this entry?">Remove</button></form>{{end}}</div></td>
     </tr>{{end}}
     </tbody>
   </table></div>

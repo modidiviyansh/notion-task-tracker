@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"regexp"
@@ -70,6 +71,18 @@ func parseMinutes(s string) (int, error) {
 	return minutes, nil
 }
 
+// formatHours formats minutes for an editable input so parseMinutes reads it
+// back identically.
+func formatHours(m int) string {
+	if m <= 0 {
+		return ""
+	}
+	if m%60 == 0 {
+		return strconv.Itoa(m / 60)
+	}
+	return fmt.Sprintf("%d:%02d", m/60, m%60)
+}
+
 // monday is the first day of the week that day is in.
 func monday(day time.Time) time.Time {
 	return day.AddDate(0, 0, -(int(day.Weekday())+6)%7)
@@ -88,6 +101,7 @@ func (h *handler) thisWeek() time.Time {
 }
 
 func weekURL(week string) string { return "/hours?week=" + week }
+func dayURL(day string) string   { return "/hours?day=" + day }
 
 // cleanNote makes one tidy line.
 func cleanNote(s string) (string, error) {
@@ -228,17 +242,16 @@ type taskOption struct {
 	Title string
 }
 
-// picker lists the tasks offered in the form: visible, open or finished lately,
-// the viewer's own first. picked is offered too when visible.
+// picker lists the tasks offered in the form: the viewer's own tasks that are
+// open or finished lately. picked is offered too when visible.
 func (h *handler) picker(ctx context.Context, u *core.User, picked int64) ([]taskOption, error) {
 	vis, args := store.Visible(u, "t")
 	since := core.Stamp(h.app.Now().AddDate(0, 0, -30))
-	args = append(args, picked, since, picked, u.ID, pickerSize)
+	args = append(args, picked, u.ID, since, picked, pickerSize)
 	rows, err := h.app.RDB.QueryContext(ctx, `SELECT t.id, t.title FROM tasks t WHERE `+vis+`
-		AND (t.id = ? OR t.status IN ('backlog','todo','doing','review') OR t.status = 'done' AND t.completed_at >= ?)
-		ORDER BY t.id = ? DESC,
-			EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.user_id = ?) DESC,
-			t.updated_at DESC, t.id DESC
+		AND (t.id = ? OR EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.user_id = ?)
+			AND (t.status IN ('backlog','todo','doing','review') OR t.status = 'done' AND t.completed_at >= ?))
+		ORDER BY t.id = ? DESC, t.status = 'doing' DESC, t.priority = 0, t.priority, t.updated_at DESC, t.id DESC
 		LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
@@ -253,6 +266,36 @@ func (h *handler) picker(ctx context.Context, u *core.User, picked int64) ([]tas
 		out = append(out, o)
 	}
 	return out, rows.Err()
+}
+
+// meta loads other weeks that were sent back to u, and the count of submitted
+// weeks waiting for u to decide.
+func (h *handler) meta(ctx context.Context, u *core.User, excludeWeek string) (sentBack []string, waiting int, err error) {
+	rows, err := h.app.RDB.QueryContext(ctx, `SELECT week_start FROM timesheets
+		WHERE user_id = ? AND status = 'rejected' AND week_start <> ? ORDER BY week_start DESC LIMIT 5`, u.ID, excludeWeek)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, 0, err
+		}
+		sentBack = append(sentBack, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	rows.Close() // free the reader before the next query
+	if u.IsLead() {
+		may, args := core.Decides(u, "p")
+		if err := h.app.RDB.QueryRowContext(ctx, `SELECT count(*) FROM timesheets s JOIN users p ON p.id = s.user_id
+			WHERE s.status = 'submitted' AND `+may, args...).Scan(&waiting); err != nil {
+			return nil, 0, err
+		}
+	}
+	return sentBack, waiting, nil
 }
 
 type pageData struct {
@@ -305,34 +348,9 @@ func (h *handler) renderWeek(w http.ResponseWriter, r *http.Request, u *core.Use
 			return
 		}
 	}
-
-	rows, err := h.app.RDB.QueryContext(ctx, `SELECT week_start FROM timesheets
-		WHERE user_id = ? AND status = 'rejected' AND week_start <> ? ORDER BY week_start DESC LIMIT 5`, u.ID, d.Week)
-	if err != nil {
+	if d.SentBack, d.Waiting, err = h.meta(ctx, u, d.Week); err != nil {
 		h.app.ServerError(w, r, err)
 		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
-			h.app.ServerError(w, r, err)
-			return
-		}
-		d.SentBack = append(d.SentBack, s)
-	}
-	if err := rows.Err(); err != nil {
-		h.app.ServerError(w, r, err)
-		return
-	}
-	rows.Close() // free the reader before the next query
-	if u.IsLead() {
-		may, args := core.Decides(u, "p")
-		if err := h.app.RDB.QueryRowContext(ctx, `SELECT count(*) FROM timesheets s JOIN users p ON p.id = s.user_id
-			WHERE s.status = 'submitted' AND `+may, args...).Scan(&d.Waiting); err != nil {
-			h.app.ServerError(w, r, err)
-			return
-		}
 	}
 	h.views.Render(w, r, u, "week.html", core.Page{Title: "UpHours", Nav: "hours", Data: d, Status: status})
 }
@@ -403,6 +421,21 @@ func (h *handler) add(w http.ResponseWriter, r *http.Request, u *core.User) {
 	}
 	var no refusal
 	if errors.As(err, &no) && !locked {
+		if back == "/hours" || strings.HasPrefix(back, "/hours?day=") {
+			dayStr := h.app.Today()
+			if ok && core.Day(day) <= dayStr {
+				dayStr = core.Day(day)
+			}
+			as := r.Clone(ctx)
+			as.URL.RawQuery = "day=" + dayStr
+			h.renderDay(w, as, u, dayStr, dayData{
+				Picked: task,
+				AddTyped: typed{
+					Hours: r.PostFormValue("hours"), Note: r.PostFormValue("note"), Error: string(no),
+				},
+			}, nil, http.StatusBadRequest)
+			return
+		}
 		// Something to correct: show the week's form again, still filled in,
 		// also when the entry came from a task page.
 		d := pageData{Picked: task, Day: dayText, Typed: typed{
@@ -424,6 +457,7 @@ func (h *handler) remove(w http.ResponseWriter, r *http.Request, u *core.User) {
 	ctx := r.Context()
 	entryID := id(r.PathValue("id"))
 	back := "/hours"
+	next := r.PostFormValue("next")
 	err := h.app.Tx(ctx, func(tx *sql.Tx) error {
 		var dayText string
 		err := tx.QueryRowContext(ctx, `SELECT day FROM time_entries WHERE id = ? AND user_id = ?`, entryID, u.ID).Scan(&dayText)
@@ -439,6 +473,9 @@ func (h *handler) remove(w http.ResponseWriter, r *http.Request, u *core.User) {
 		}
 		week := core.Day(monday(day))
 		back = weekURL(week)
+		if next != "" {
+			back = core.SafeNext(next)
+		}
 		if err := open(ctx, tx, u.ID, week); err != nil {
 			return err
 		}
@@ -458,6 +495,10 @@ func (h *handler) submit(w http.ResponseWriter, r *http.Request, u *core.User) {
 	}
 	start := monday(day)
 	week, end := core.Day(start), core.Day(start.AddDate(0, 0, 6))
+	back := weekURL(week)
+	if next := r.PostFormValue("next"); next != "" {
+		back = core.SafeNext(next)
+	}
 	var err error
 	if start.After(h.thisWeek()) {
 		err = refusal("That week has not started yet.")
@@ -482,5 +523,5 @@ func (h *handler) submit(w http.ResponseWriter, r *http.Request, u *core.User) {
 			return err
 		})
 	}
-	h.done(w, r, u, weekURL(week), "Week submitted. It is locked while it waits for approval.", err)
+	h.done(w, r, u, back, "Week submitted. It is locked while it waits for approval.", err)
 }

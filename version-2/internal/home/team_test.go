@@ -61,7 +61,8 @@ func TestNeedsYouIsWhatThisLeadMayDecide(t *testing.T) {
 		t.Errorf("manager's weeks: %d %+v", d.WeekCount, d.Weeks)
 	}
 	page := body(t, env.Get(lead, "/"), http.StatusOK)
-	has(t, page, "2 things need you.", "member-reason", "Also away then: Omar Other",
+	has(t, page, "2 things need you.", "Needs you · 2", "2 things need you", "Leave, hours",
+		"member-reason", "Also away then: Omar Other",
 		`action="/leave/`+mine+`/approve" data-quick`, `formaction="/leave/`+mine+`/reject"`,
 		`action="`+memberWeek+`/approve" data-quick`, `href="`+memberWeek+`"`, `name="submitted_at" value="2026-12-19T10:00:00Z"`,
 		`name="next" value="/"`, "2h 30m")
@@ -90,11 +91,12 @@ func TestPeopleAndUnassigned(t *testing.T) {
 	env := setup(t)
 	mira, omar := env.Member.ID, env.Other.ID
 	for _, n := range []store.NewTask{
-		{Title: "doing-first", Status: "doing", Priority: 1},
-		{Title: "doing-second", Status: "doing", Priority: 2, DueDate: "2026-12-29"}, // the last day of the seven
-		{Title: "doing-third", Status: "doing", DueDate: "2026-12-30"},
-		{Title: "overdue", DueDate: "2026-12-21", Status: "review"},
-		{Title: "today", DueDate: "2026-12-22", Status: "backlog"},
+		{Title: "later-task", DueDate: "2027-01-10"},
+		{Title: "this-week-task", DueDate: "2026-12-25", Repeat: "weekly"},
+		{Title: "no-date-task"},
+		{Title: "doing-task", Status: "doing", DueDate: "2026-12-29"},
+		{Title: "overdue", DueDate: "2026-12-21", Status: "review", Priority: 1},
+		{Title: "today", DueDate: "2026-12-22", Status: "backlog", Repeat: "monthly"},
 		{Title: "done", DueDate: "2026-12-01", Status: "done"},
 		{Title: "archived", DueDate: "2026-12-01", Status: "archived"},
 		{Title: "shared", Assignees: []int64{mira, omar}},
@@ -108,47 +110,53 @@ func TestPeopleAndUnassigned(t *testing.T) {
 	nobody(t, env, "stray", "")
 	exec(t, env, `INSERT INTO leave_requests (user_id, kind, start_date, end_date, status, created_at) VALUES
 		(?,'casual','2026-12-22','2026-12-22','approved',''), (?,'casual','2026-12-28','2026-12-28','approved','')`, mira, omar)
-	exec(t, env, `INSERT INTO time_entries (user_id, task_id, day, minutes, created_at)
-		SELECT ?, id, d.day, 60, '' FROM tasks, (SELECT '2026-12-21' AS day UNION ALL SELECT '2026-12-20') d
-		WHERE title = 'today'`, mira)
 	gone := env.AddUser("Gita Gone", "gita@example.com", core.RoleMember)
 	exec(t, env, `UPDATE users SET active = 0 WHERE id = ?`, gone.ID)
 
 	d := team(t, env, env.Admin)
-	rows := map[string]workload{}
-	for _, w := range d.People {
+	if len(d.Lanes) != 3 {
+		t.Fatalf("lanes: %+v", d.Lanes)
+	}
+	if !d.Lanes[0].IsYou || d.Lanes[0].UserID != env.Admin.ID {
+		t.Errorf("viewer not first: %+v", d.Lanes[0])
+	}
+	rows := map[string]teamLane{}
+	for _, w := range d.Lanes {
 		rows[w.Name] = w
 	}
-	if len(d.People) != 3 {
-		t.Fatalf("people: %+v", d.People)
-	}
 	m := rows["Mira Member"]
-	if m.Open != 6 || m.Late != 1 || m.Soon != 2 || m.Doing != 3 || m.Minutes != 60 || m.Others() != 1 ||
-		len(m.Now) != 2 || m.Now[0].Title != "doing-first" || m.Now[1].Title != "doing-second" ||
+	if m.Open != 7 || m.Late != 1 || m.Today != 1 || len(m.Tasks) != laneCap || m.More() != 2 ||
 		m.Away == nil || !m.Away.Today {
 		t.Errorf("mira: %+v %+v", m, m.Away)
 	}
-	if o := rows["Omar Other"]; o.Open != 1 || o.Late != 0 || o.Doing != 0 || o.Away == nil || o.Away.Today {
+	// Ordered late -> today -> by due date -> no date.
+	wantOrder := []string{"overdue", "today", "this-week-task", "doing-task", "later-task"}
+	for i, want := range wantOrder {
+		if m.Tasks[i].Title != want {
+			t.Errorf("mira task[%d] = %q, want %q", i, m.Tasks[i].Title, want)
+		}
+	}
+	if o := rows["Omar Other"]; o.Open != 1 || o.Late != 0 || o.Away == nil || o.Away.Today {
 		t.Errorf("omar: %+v", o)
 	}
-	if a := rows["Asha Admin"]; a.Open != 0 || a.Minutes != 0 || a.Away != nil {
+	if a := rows["Asha Admin"]; a.Open != 0 || a.Away != nil {
 		t.Errorf("asha: %+v", a)
 	}
-	if d.Nobody.Open != 2 || d.Nobody.Late != 1 || d.Nobody.Soon != 0 {
-		t.Errorf("unassigned: %+v", d.Nobody)
+	if d.UnownedCount != 2 || d.UnownedLate != 1 {
+		t.Errorf("unowned: %d (%d late)", d.UnownedCount, d.UnownedLate)
 	}
+
 	id := strconv.FormatInt(mira, 10)
+	adminID := strconv.FormatInt(env.Admin.ID, 10)
 	page := body(t, env.Get(env.Admin, "/"), http.StatusOK)
-	has(t, page, `href="/tasks?person=`+id+`"`, `href="/tasks?person=`+id+`&amp;tab=slipping"`,
-		`href="/tasks?person=`+id+`&amp;status=doing">1 more`,
-		`href="/tasks?tab=unowned">Unassigned`, "Away today", "from 28 Dec", "doing-first")
-	hasNot(t, page, "Gita Gone", "tab=upcoming")
-	// On a phone the columns are stacked, so each number carries its name.
-	for _, label := range []string{"Open", "Late", "Due in 7 days", "Hours this week", "Away"} {
-		has(t, page, `data-label="`+label+`"`)
-	}
-	css := body(t, env.Get(env.Admin, "/static/home/home.css"), http.StatusOK)
-	has(t, css, ".people-load thead { display: none; }", "content: attr(data-label)")
+	has(t, page,
+		`data-person-id="`+adminID+`"`, `data-person-id="`+id+`"`,
+		`href="/tasks?person=`+id+`"`, `>2 more</a>`,
+		`href="/tasks/new?assignee=`+adminID+`" data-upadd data-assignee="`+adminID+`">+ Add for You</a>`,
+		`href="/tasks/new?assignee=`+id+`" data-upadd data-assignee="`+id+`">+ Add for Mira Member</a>`,
+		"Away today", "Away 28 Dec", "1 day late", "Today", "↻ monthly", "Fri", "↻ weekly")
+	mainPart := page[strings.Index(page, "<main"):strings.Index(page, "</main>")]
+	hasNot(t, mainPart, "Gita Gone", "<select")
 }
 
 func TestUnownedAndLate(t *testing.T) {
@@ -156,7 +164,7 @@ func TestUnownedAndLate(t *testing.T) {
 	for i := range deskUnowned + 2 {
 		nobody(t, env, "stray "+strconv.Itoa(i), "")
 	}
-	for i := range deskLate + 2 {
+	for i := range 4 {
 		task(t, env, env.Member, store.NewTask{Title: "slip " + strconv.Itoa(i), DueDate: "2026-12-" + strconv.Itoa(10+i)})
 	}
 	both := task(t, env, env.Admin, store.NewTask{Title: "oldest", DueDate: "2026-11-01",
@@ -165,21 +173,21 @@ func TestUnownedAndLate(t *testing.T) {
 	task(t, env, env.Member, store.NewTask{Title: "shipped", DueDate: "2026-11-01", Status: "done"})
 
 	d := team(t, env, env.Admin)
-	if d.Nobody.Open != deskUnowned+2 || len(d.Unowned) != deskUnowned {
-		t.Errorf("unowned: %d of %d", len(d.Unowned), d.Nobody.Open)
+	if d.UnownedCount != deskUnowned+2 || len(d.Unowned) != deskUnowned {
+		t.Errorf("unowned: %d of %d", len(d.Unowned), d.UnownedCount)
 	}
-	if d.LateCount != deskLate+3 || len(d.Late) != deskLate || d.Late[0].ID != both ||
-		d.Late[0].Owners != "Mira Member, Omar Other" || d.Late[1].Title != "slip 0" {
-		t.Errorf("late: %d %+v", d.LateCount, d.Late)
+	if d.LateCount != 5 {
+		t.Errorf("lateCount: %d, want 5", d.LateCount)
 	}
 	page := body(t, env.Get(env.Admin, "/"), http.StatusOK)
-	has(t, page, "7 things need you. 13 tasks are late.", "2 more without an owner", "All 13 late tasks",
-		"51 days overdue", "Mira Member, Omar Other", `aria-label="Due date of `+core.Key(both)+`"`,
-		`<option value="`+strconv.FormatInt(env.Other.ID, 10)+`">Omar Other</option>`)
-	if got := strings.Count(page, `name="field" value="assignee"`); got != deskUnowned {
-		t.Errorf("%d owner pickers", got)
-	}
-	if got := strings.Count(page, `name="field" value="due"`); got != deskLate {
-		t.Errorf("%d date changes", got)
+	has(t, page, "7 things need you. 5 tasks are late.",
+		"7 without an owner", "Drag onto a person", "2 more",
+		"51 days late", `class="late"`,
+		`data-task-id="`+strconv.FormatInt(both, 10)+`"`,
+		`data-assignees="`+strconv.FormatInt(env.Member.ID, 10)+`,`+strconv.FormatInt(env.Other.ID, 10)+`"`,
+		`id="lane-handoff-form"`, `name="field" value="assignees"`,
+		`<summary class="give-btn"`)
+	if got := strings.Count(page, `class="give-to"`); got != deskUnowned {
+		t.Errorf("%d give-to controls, want %d", got, deskUnowned)
 	}
 }

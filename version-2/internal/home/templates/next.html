@@ -1,31 +1,22 @@
-{{define "head"}}<link rel="stylesheet" href="{{asset "home/home.css"}}">{{end}}
+{{define "head"}}<link rel="stylesheet" href="{{asset "home/home.css"}}">
+<script src="{{asset "home/home.js"}}" defer></script>{{end}}
 {{define "content"}}
-{{with .Data}}
-<header class="hero">
-  <p class="kicker">{{.Date}}</p>
-  <h1>{{.Greeting}}, <em>{{.FirstName}}.</em></h1>
-  <p class="hero-line">{{if .Team}}{{with .Desk}}{{if and (eq .NeedsYou 0) (eq .LateCount 0)}}Nothing needs you and nothing is late. All caught up.{{else}}{{if eq .NeedsYou 0}}Nothing needs you.{{else if eq .NeedsYou 1}}One thing needs you.{{else}}{{.NeedsYou}} things need you.{{end}} {{if eq .LateCount 0}}Nothing is late.{{else if eq .LateCount 1}}One task is late.{{else}}{{.LateCount}} tasks are late.{{end}}{{end}}{{end}}{{else}}{{with .Day}}{{if eq .Open 0}}Nothing open for you.{{if not $.User.IsLead}} All caught up.{{end}}{{else if and (eq .Late 0) (eq .Today 0)}}Nothing late, nothing for today.{{else}}{{.Late}} late, {{.Today}} for today.{{end}}{{end}}{{end}}</p>
-</header>
+{{if .Data.Team}}{{template "team" .}}{{else}}{{template "day" .}}{{end}}
+
+{{if or .Data.Links .User.IsAdmin .Data.Notices}}
+<footer class="home-foot">
+  {{if or .Data.Links .User.IsAdmin}}<nav class="apps" aria-label="Our apps">
+    {{range .Data.Links}}<a class="chip" href="{{.URL}}" target="_blank" rel="noopener noreferrer"{{if .Description}} title="{{.Description}}"{{end}}>{{.Name}} <span aria-hidden="true">↗</span></a>{{end}}
+    {{if .User.IsAdmin}}<a class="apps-edit" href="/links">Manage links</a>{{end}}
+  </nav>{{end}}
+  {{if .Data.Notices}}<ul class="lines" aria-label="Notices">
+    {{range .Data.Notices}}<li{{if .Pinned}} class="is-pinned"{{end}}>
+      <span class="mono muted">{{date .CreatedAt}}</span>
+      <a class="truncate" href="/notices#notice-{{.ID}}">{{.Title}}</a>
+      {{if .Pinned}}<span class="pill">Pinned</span>{{end}}
+    </li>{{end}}
+    {{if .Data.MoreNotices}}<li><a href="/notices">All notices</a></li>{{end}}
+  </ul>{{end}}
+</footer>
 {{end}}
-
-{{if .User.IsLead}}<nav class="tabs" aria-label="View">
-  <a href="/"{{if .Data.Team}} aria-current="page"{{end}}>Team today</a>
-  <a href="/?view=mine"{{if not .Data.Team}} aria-current="page"{{end}}>My day</a>
-</nav>{{end}}
-
-{{if or .Data.Links .User.IsAdmin}}<nav class="apps" aria-label="Our apps">
-  {{range .Data.Links}}<a class="chip" href="{{.URL}}" target="_blank" rel="noopener noreferrer"{{if .Description}} title="{{.Description}}"{{end}}>{{.Name}} <span aria-hidden="true">↗</span></a>{{end}}
-  {{if .User.IsAdmin}}<a class="apps-edit" href="/links">Manage links</a>{{end}}
-</nav>{{end}}
-
-{{if .Data.Notices}}<ul class="lines" aria-label="Notices">
-  {{range .Data.Notices}}<li{{if .Pinned}} class="is-pinned"{{end}}>
-    <span class="mono muted">{{date .CreatedAt}}</span>
-    <a class="truncate" href="/notices#notice-{{.ID}}">{{.Title}}</a>
-    {{if .Pinned}}<span class="pill">Pinned</span>{{end}}
-  </li>{{end}}
-  {{if .Data.MoreNotices}}<li><a href="/notices">All notices</a></li>{{end}}
-</ul>{{end}}
-
-{{if .Data.Team}}{{template "team" .Data}}{{else}}{{template "day" .Data}}{{end}}
 {{end}}

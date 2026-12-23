@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	urgentShown = 15 // tasks listed in the morning alert
-	digestShown = 8  // tasks listed per section of the digest
-	titleShown  = 80 // characters of a title
+	morningShown = 8    // tasks listed per section of the morning summary
+	digestShown  = 8    // tasks listed per section of the digest
+	titleShown   = 80   // characters of a title
+	chatMaxRunes = 4096 // Google Chat text limit
 )
 
 // line is one task in a Chat message. Everything a person typed is escaped, so
@@ -52,28 +53,100 @@ func (s *scheduler) section(b *strings.Builder, heading string, total int, tasks
 	}
 }
 
-// urgentAlert posts the open P1 tasks, if there are any.
-func (s *scheduler) urgentAlert(ctx context.Context) error {
+// morningSummary posts one Chat message with late tasks, tasks due today,
+// tasks with no owner and who is away today, or nothing when all four are empty.
+func (s *scheduler) morningSummary(ctx context.Context) error {
+	now := s.app.Now().In(s.app.IST)
+	today := core.Day(now)
 	system := store.System()
 	counts, err := s.store.Counts(ctx, system, store.Filter{})
-	if err != nil || counts.Urgent == 0 {
-		return err
-	}
-	// Focus is ordered by priority, so the P1 tasks come first.
-	tasks, _, err := s.store.List(ctx, system, store.Filter{Tab: store.TabFocus, PerPage: urgentShown})
 	if err != nil {
 		return err
 	}
-	for i, t := range tasks {
-		if t.Priority != 1 {
-			tasks = tasks[:i]
-			break
+	awayNames, err := s.awayToday(ctx, today)
+	if err != nil {
+		return err
+	}
+	if counts.Slipping == 0 && counts.DueToday == 0 && counts.Unowned == 0 && len(awayNames) == 0 {
+		return nil
+	}
+
+	var late, dueToday, unowned []store.Task
+	if counts.Slipping > 0 {
+		if late, _, err = s.store.List(ctx, system, store.Filter{Tab: store.TabSlipping, PerPage: morningShown}); err != nil {
+			return err
 		}
 	}
+	if counts.DueToday > 0 {
+		if dueToday, _, err = s.store.List(ctx, system, store.Filter{Tab: store.TabFocus, DueFrom: today, DueTo: today, PerPage: morningShown}); err != nil {
+			return err
+		}
+	}
+	if counts.Unowned > 0 {
+		if unowned, _, err = s.store.List(ctx, system, store.Filter{Tab: store.TabUnowned, PerPage: morningShown}); err != nil {
+			return err
+		}
+	}
+
 	var b strings.Builder
-	s.section(&b, "Urgent and open (P1)", counts.Urgent, tasks)
-	s.app.Chat(ctx, strings.TrimSpace(b.String()))
+	fmt.Fprintf(&b, "*UpDesk morning summary, %s*\n", now.Format("2 Jan"))
+	if counts.Slipping > 0 {
+		s.section(&b, "Late", counts.Slipping, late)
+	}
+	if counts.DueToday > 0 {
+		s.section(&b, "Due today", counts.DueToday, dueToday)
+	}
+	if counts.Unowned > 0 {
+		s.section(&b, "Needs an owner", counts.Unowned, unowned)
+	}
+	if len(awayNames) > 0 {
+		const maxAwayShown = 20
+		shown := make([]string, 0, min(len(awayNames), maxAwayShown))
+		for _, name := range awayNames[:min(len(awayNames), maxAwayShown)] {
+			shown = append(shown, core.ChatEscape(name))
+		}
+		fmt.Fprintf(&b, "\n*Away today: %d*\n%s\n", len(awayNames), strings.Join(shown, ", "))
+		if more := len(awayNames) - len(shown); more > 0 {
+			fmt.Fprintf(&b, "and %d more\n", more)
+		}
+	}
+	s.app.Chat(ctx, capChat(strings.TrimSpace(b.String())))
 	return nil
+}
+
+// awayToday lists the names of active people on approved leave today. Never
+// reads kind or reason.
+func (s *scheduler) awayToday(ctx context.Context, today string) ([]string, error) {
+	rows, err := s.app.RDB.QueryContext(ctx, `SELECT DISTINCT p.name
+		FROM leave_requests l
+		JOIN users p ON p.id = l.user_id
+		WHERE l.status = 'approved' AND p.active = 1 AND l.start_date <= ? AND l.end_date >= ?
+		ORDER BY p.name COLLATE NOCASE LIMIT 50`, today, today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
+func capChat(msg string) string {
+	r := []rune(msg)
+	if len(r) <= chatMaxRunes {
+		return msg
+	}
+	cut := string(r[:chatMaxRunes-2])
+	if idx := strings.LastIndex(cut, "\n"); idx > 0 {
+		return cut[:idx] + "\n…"
+	}
+	return cut + "…"
 }
 
 // weeklyDigest posts what shipped this week, what is slipping and what needs an

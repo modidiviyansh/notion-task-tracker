@@ -16,9 +16,11 @@ import (
 const BodyTemplate = "## Done looks like\n\n\n## Next step\n\n\n## Links\n\n"
 
 const (
-	maxTitle     = 1000 // characters, as the schema has it
-	maxBody      = 200_000
-	maxAssignees = 20
+	maxTitle        = 1000 // characters, as the schema has it
+	maxBody         = 200_000
+	maxAssignees    = 20
+	maxTreeSubtasks = 100
+	maxBulkTasks    = 100
 )
 
 // NewTask describes a task to create. Only Title is required.
@@ -28,6 +30,7 @@ type NewTask struct {
 	Status    string // "" is "todo"
 	Priority  int    // 0 to 4
 	DueDate   string // "YYYY-MM-DD" or ""
+	Repeat    string // "", "daily", "weekdays", "weekly", "monthly"; top-level tasks only
 	ProjectID int64  // 0 for none (a subtask then takes its parent's)
 	ParentID  int64  // makes a subtask; the creator must be able to see the parent
 	// Assignees nil means the creator; empty but not nil means nobody.
@@ -47,6 +50,7 @@ type Patch struct {
 	Status    *string
 	Priority  *int
 	DueDate   *string  // "" clears
+	Repeat    *string  // "", "daily", "weekdays", "weekly", "monthly"; top-level tasks only
 	ProjectID *int64   // 0 clears
 	ParentID  *int64   // 0 makes it a top-level task
 	Assignees *[]int64 // the whole new set
@@ -57,6 +61,22 @@ type Patch struct {
 	// and Owner, where set, are still what the task has. An Undo of a reopen
 	// also gets the old completion time back.
 	IfStill *Patch
+}
+
+// BulkPatch changes up to five fields across many tasks at once. A nil field
+// is left alone.
+type BulkPatch struct {
+	Owner     *int64  // 0 clears
+	DueDate   *string // "" clears
+	Status    *string
+	Priority  *int
+	ProjectID *int64 // 0 clears
+}
+
+// UndoItem records how to revert one task touched by BulkUpdate.
+type UndoItem struct {
+	TaskID int64
+	Patch  Patch
 }
 
 func checkTitle(s string) (string, error) {
@@ -99,6 +119,13 @@ func checkDue(s string) error {
 	t, err := core.ParseDay(s)
 	if err != nil || t.Year() < 2000 || t.Year() > 2100 {
 		return InputError("That is not a date. Dates look like 2026-01-31.")
+	}
+	return nil
+}
+
+func checkRepeat(s string) error {
+	if s != "" && !slices.Contains(core.Repeats, s) {
+		return InputError("Repeat is daily, weekdays, weekly, monthly, or none.")
 	}
 	return nil
 }
@@ -202,6 +229,12 @@ func prepareTask(u *core.User, n NewTask) (NewTask, []int64, error) {
 	if err := checkDue(n.DueDate); err != nil {
 		return n, nil, err
 	}
+	if err := checkRepeat(n.Repeat); err != nil {
+		return n, nil, err
+	}
+	if n.Repeat != "" && n.ParentID != 0 {
+		return n, nil, InputError("Only top-level tasks can repeat.")
+	}
 	people := []int64{u.ID}
 	if n.Assignees != nil {
 		people = tidy(n.Assignees)
@@ -291,10 +324,10 @@ func (s *Store) insertTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 		completed = core.Stamp(now)
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (project_id, parent_id, title, body, status, priority,
-			due_date, completed_at, created_by, updated_by, created_at, updated_at, source)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			due_date, completed_at, created_by, updated_by, created_at, updated_at, source, repeat)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		null(project), null(n.ParentID), n.Title, n.Body, n.Status, n.Priority, null(n.DueDate),
-		null(completed), u.ID, u.ID, core.Stamp(now), core.Stamp(now), n.Source)
+		null(completed), u.ID, u.ID, core.Stamp(now), core.Stamp(now), n.Source, n.Repeat)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -371,6 +404,66 @@ func (s *Store) CreateMany(ctx context.Context, u *core.User, items []NewTask) (
 	return ids, nil
 }
 
+// CreateTree adds a top-level task and its subtasks atomically in one
+// transaction, with the same checks, inbox items and urgent alerts as Create.
+// It returns the parent task id and the subtask ids in order.
+func (s *Store) CreateTree(ctx context.Context, u *core.User, parent NewTask, subtasks []NewTask) (int64, []int64, error) {
+	if !writer(u) {
+		return 0, nil, ErrForbidden
+	}
+	if parent.ParentID != 0 && len(subtasks) > 0 {
+		return 0, nil, InputError("Subtasks go one level deep only.")
+	}
+	if len(subtasks) > maxTreeSubtasks {
+		return 0, nil, InputError("A task can have at most 100 subtasks at once.")
+	}
+	prepParent, parentPeople, err := prepareTask(u, parent)
+	if err != nil {
+		return 0, nil, err
+	}
+	prepSubs := make([]NewTask, len(subtasks))
+	subPeople := make([][]int64, len(subtasks))
+	for i, sub := range subtasks {
+		if sub.ParentID != 0 {
+			return 0, nil, InputError("Subtasks inside a tree cannot name another parent.")
+		}
+		if prepSubs[i], subPeople[i], err = prepareTask(u, sub); err != nil {
+			return 0, nil, err
+		}
+	}
+
+	var parentID int64
+	subIDs := make([]int64, len(subtasks))
+	var alerts []urgentAlert
+	err = s.app.Tx(ctx, func(tx *sql.Tx) error {
+		now := s.app.Now()
+		var alert *urgentAlert
+		parentID, alert, err = s.insertTaskTx(ctx, tx, u, now, prepParent, parentPeople)
+		if err != nil {
+			return err
+		}
+		if alert != nil {
+			alerts = append(alerts, *alert)
+		}
+		for i := range prepSubs {
+			prepSubs[i].ParentID = parentID
+			subIDs[i], alert, err = s.insertTaskTx(ctx, tx, u, now, prepSubs[i], subPeople[i])
+			if err != nil {
+				return err
+			}
+			if alert != nil {
+				alerts = append(alerts, *alert)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	s.sendUrgentAlerts(alerts)
+	return parentID, subIDs, nil
+}
+
 // SetStatus moves a task, as on the board.
 func (s *Store) SetStatus(ctx context.Context, u *core.User, id int64, status string) error {
 	return s.Update(ctx, u, id, Patch{Status: &status})
@@ -387,177 +480,530 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 	}
 	var alert *urgentAlert
 	err := s.app.Tx(ctx, func(tx *sql.Tx) error {
-		vis, args := Visible(u, "t")
-		var title, body, status, due, completed, reopened string
-		var priority int
-		var project, parent int64
-		err := tx.QueryRowContext(ctx, `SELECT t.title, t.body, t.status, t.priority, COALESCE(t.due_date,''),
-				COALESCE(t.completed_at,''), COALESCE(t.project_id,0), COALESCE(t.parent_id,0), COALESCE(t.reopened_from,'')
-			FROM tasks t WHERE t.id = ? AND `+vis, append([]any{id}, args...)...).
-			Scan(&title, &body, &status, &priority, &due, &completed, &project, &parent, &reopened)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if was := p.IfStill; was != nil {
-			if was.Title != nil && *was.Title != title || was.Body != nil && *was.Body != body ||
-				was.Status != nil && *was.Status != status || was.Priority != nil && *was.Priority != priority ||
-				was.DueDate != nil && *was.DueDate != due || was.ProjectID != nil && *was.ProjectID != project {
-				return ErrChanged
-			}
-			if was.Owner != nil {
-				var still bool
-				if err := tx.QueryRowContext(ctx, `SELECT count(*) = ? AND COALESCE(max(user_id),0) = ?
-					FROM task_assignees WHERE task_id = ?`, min(*was.Owner, 1), *was.Owner, id).Scan(&still); err != nil {
-					return err
-				}
-				if !still {
-					return ErrChanged
-				}
-			}
-			if was.Assignees != nil {
-				current, err := collect(ctx, tx, scanID,
-					`SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id`, id)
-				if err != nil {
-					return err
-				}
-				if !slices.Equal(tidy(*was.Assignees), current) {
-					return ErrChanged
-				}
-			}
-		}
-
-		var sets []string
-		var values []any
-		set := func(column string, value any) {
-			sets, values = append(sets, column+" = ?"), append(values, value)
-		}
-		finalTitle, finalPriority := title, priority
-		if p.Title != nil {
-			v, err := checkTitle(*p.Title)
-			if err != nil {
-				return err
-			}
-			if v != title {
-				set("title", v)
-				finalTitle = v
-			}
-		}
-		if p.Body != nil {
-			v, err := checkBody(*p.Body)
-			if err != nil {
-				return err
-			}
-			if v != body {
-				set("body", v)
-			}
-		}
-		if p.Status != nil && *p.Status != status {
-			if err := checkStatus(*p.Status); err != nil {
-				return err
-			}
-			set("status", *p.Status)
-			cleared := ""
-			switch {
-			case *p.Status != "done" && *p.Status != "archived":
-				set("completed_at", nil)
-				cleared = completed
-			case p.IfStill != nil && reopened != "":
-				set("completed_at", reopened)
-			case *p.Status == "done" && completed == "":
-				set("completed_at", core.Stamp(s.app.Now()))
-			}
-			set("reopened_from", null(cleared))
-		}
-		if p.Priority != nil && *p.Priority != priority {
-			if err := checkPriority(*p.Priority); err != nil {
-				return err
-			}
-			set("priority", *p.Priority)
-			finalPriority = *p.Priority
-		}
-		if p.DueDate != nil && *p.DueDate != due {
-			if err := checkDue(*p.DueDate); err != nil {
-				return err
-			}
-			set("due_date", null(*p.DueDate))
-		}
-		if p.ProjectID != nil && *p.ProjectID != project {
-			if err := checkProject(ctx, tx, *p.ProjectID); err != nil {
-				return err
-			}
-			set("project_id", null(*p.ProjectID))
-		}
-		if p.ParentID != nil && *p.ParentID != parent {
-			if err := checkMove(ctx, tx, u, id, parent, *p.ParentID); err != nil {
-				return err
-			}
-			set("parent_id", null(*p.ParentID))
-		}
-
-		reassigned := false
-		var added []int64
-		var finalPeople []int64
-		if p.Assignees != nil || p.Owner != nil {
-			current, err := collect(ctx, tx, scanID,
-				`SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id`, id)
-			if err != nil {
-				return err
-			}
-			var people []int64
-			switch {
-			case p.Owner == nil:
-				people = tidy(*p.Assignees)
-			case len(current) > 1:
-				return InputError("This task has several owners. Change them on its own page.")
-			case *p.Owner != 0:
-				people = []int64{*p.Owner}
-			}
-			if !slices.Equal(people, current) {
-				if _, err := tx.ExecContext(ctx, `DELETE FROM task_assignees WHERE task_id = ?`, id); err != nil {
-					return err
-				}
-				if err := addAssignees(ctx, tx, id, people, current); err != nil {
-					return err
-				}
-				reassigned = true
-				finalPeople = people
-				for _, pid := range people {
-					if !slices.Contains(current, pid) {
-						if err := s.app.Notify(ctx, tx, core.InboxItem{
-							UserID: pid, ActorID: u.ID, Kind: "task_assigned", TaskID: id,
-						}); err != nil {
-							return err
-						}
-						added = append(added, pid)
-					}
-				}
-			}
-		}
-
-		if len(sets) == 0 && !reassigned {
-			return nil
-		}
-		set("updated_by", u.ID)
-		set("updated_at", core.Stamp(s.app.Now()))
-		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, append(values, id)...); err != nil {
-			return err
-		}
-		if len(added) > 0 && finalPriority == 1 {
-			owners, err := userNames(ctx, tx, finalPeople)
-			if err != nil {
-				return err
-			}
-			alert = &urgentAlert{TaskID: id, Title: finalTitle, Owners: owners}
-		}
-		return nil
+		var err error
+		_, alert, err = s.updateTaskTx(ctx, tx, u, s.app.Now(), id, p)
+		return err
 	})
 	if err == nil && alert != nil {
 		s.sendUrgentAlerts([]urgentAlert{*alert})
 	}
 	return err
+}
+
+// BulkUpdate applies p (owner, due date, status, priority or project) to up to
+// 100 visible tasks in one transaction. If any task fails validation or
+// visibility, none change. It returns the undo patches for tasks that changed.
+func (s *Store) BulkUpdate(ctx context.Context, u *core.User, ids []int64, p BulkPatch) ([]UndoItem, error) {
+	if !writer(u) {
+		return nil, ErrForbidden
+	}
+	if len(ids) > maxBulkTasks {
+		return nil, InputError("You can change at most 100 tasks at once.")
+	}
+	unique := make([]int64, 0, len(ids))
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	if len(unique) == 0 {
+		return nil, nil
+	}
+	patch := Patch{
+		Owner:     p.Owner,
+		DueDate:   p.DueDate,
+		Status:    p.Status,
+		Priority:  p.Priority,
+		ProjectID: p.ProjectID,
+	}
+	var undos []UndoItem
+	var alerts []urgentAlert
+	err := s.app.Tx(ctx, func(tx *sql.Tx) error {
+		now := s.app.Now()
+		for _, id := range unique {
+			undo, alert, err := s.updateTaskTx(ctx, tx, u, now, id, patch)
+			if err != nil {
+				return err
+			}
+			if undo != nil {
+				undos = append(undos, *undo)
+			}
+			if alert != nil {
+				alerts = append(alerts, *alert)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.sendUrgentAlerts(alerts)
+	return undos, nil
+}
+
+// BulkUndo reverts items returned by BulkUpdate in one transaction, skipping
+// tasks that changed since or are no longer visible. It returns how many tasks
+// were undone, or ErrChanged if none could be undone.
+func (s *Store) BulkUndo(ctx context.Context, u *core.User, items []UndoItem) (int, error) {
+	if !writer(u) {
+		return 0, ErrForbidden
+	}
+	if len(items) == 0 {
+		return 0, nil
+	}
+	if len(items) > maxBulkTasks {
+		return 0, InputError("You can change at most 100 tasks at once.")
+	}
+	var undone int
+	var alerts []urgentAlert
+	err := s.app.Tx(ctx, func(tx *sql.Tx) error {
+		now := s.app.Now()
+		for _, item := range items {
+			undo, alert, err := s.updateTaskTx(ctx, tx, u, now, item.TaskID, item.Patch)
+			if errors.Is(err, ErrChanged) || errors.Is(err, ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if undo != nil {
+				undone++
+			}
+			if alert != nil {
+				alerts = append(alerts, *alert)
+			}
+		}
+		if undone == 0 {
+			return ErrChanged
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	s.sendUrgentAlerts(alerts)
+	return undone, nil
+}
+
+func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now time.Time, id int64, p Patch) (*UndoItem, *urgentAlert, error) {
+	vis, args := Visible(u, "t")
+	var title, body, status, due, completed, reopened, repeat string
+	var priority int
+	var project, parent, repeatNext, createdBy int64
+	err := tx.QueryRowContext(ctx, `SELECT t.title, t.body, t.status, t.priority, COALESCE(t.due_date,''),
+			COALESCE(t.completed_at,''), COALESCE(t.project_id,0), COALESCE(t.parent_id,0),
+			COALESCE(t.reopened_from,''), t.repeat, COALESCE(t.repeat_next,0), t.created_by
+		FROM tasks t WHERE t.id = ? AND `+vis, append([]any{id}, args...)...).
+		Scan(&title, &body, &status, &priority, &due, &completed, &project, &parent, &reopened, &repeat, &repeatNext, &createdBy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if was := p.IfStill; was != nil {
+		if was.Title != nil && *was.Title != title || was.Body != nil && *was.Body != body ||
+			was.Status != nil && *was.Status != status || was.Priority != nil && *was.Priority != priority ||
+			was.DueDate != nil && *was.DueDate != due || was.ProjectID != nil && *was.ProjectID != project ||
+			was.Repeat != nil && *was.Repeat != repeat {
+			return nil, nil, ErrChanged
+		}
+		if was.Owner != nil {
+			var still bool
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) = ? AND COALESCE(max(user_id),0) = ?
+				FROM task_assignees WHERE task_id = ?`, min(*was.Owner, 1), *was.Owner, id).Scan(&still); err != nil {
+				return nil, nil, err
+			}
+			if !still {
+				return nil, nil, ErrChanged
+			}
+		}
+		if was.Assignees != nil {
+			current, err := collect(ctx, tx, scanID,
+				`SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id`, id)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !slices.Equal(tidy(*was.Assignees), current) {
+				return nil, nil, ErrChanged
+			}
+		}
+	}
+
+	var sets []string
+	var values []any
+	set := func(column string, value any) {
+		sets, values = append(sets, column+" = ?"), append(values, value)
+	}
+	finalTitle, finalBody, finalPriority, finalDue, finalProject, finalParent, finalRepeat :=
+		title, body, priority, due, project, parent, repeat
+
+	if p.Title != nil {
+		v, err := checkTitle(*p.Title)
+		if err != nil {
+			return nil, nil, err
+		}
+		if v != title {
+			set("title", v)
+			finalTitle = v
+		}
+	}
+	if p.Body != nil {
+		v, err := checkBody(*p.Body)
+		if err != nil {
+			return nil, nil, err
+		}
+		if v != body {
+			set("body", v)
+			finalBody = v
+		}
+	}
+	becomingDone := p.Status != nil && *p.Status == "done" && status != "done"
+	reopening := p.Status != nil && *p.Status != "done" && *p.Status != "archived" && (status == "done" || status == "archived")
+	if p.Status != nil && *p.Status != status {
+		if err := checkStatus(*p.Status); err != nil {
+			return nil, nil, err
+		}
+		set("status", *p.Status)
+		cleared := ""
+		switch {
+		case *p.Status != "done" && *p.Status != "archived":
+			set("completed_at", nil)
+			cleared = completed
+		case p.IfStill != nil && reopened != "":
+			set("completed_at", reopened)
+		case *p.Status == "done" && completed == "":
+			set("completed_at", core.Stamp(now))
+		}
+		set("reopened_from", null(cleared))
+	}
+	if p.Priority != nil && *p.Priority != priority {
+		if err := checkPriority(*p.Priority); err != nil {
+			return nil, nil, err
+		}
+		set("priority", *p.Priority)
+		finalPriority = *p.Priority
+	}
+	if p.DueDate != nil && *p.DueDate != due {
+		if err := checkDue(*p.DueDate); err != nil {
+			return nil, nil, err
+		}
+		set("due_date", null(*p.DueDate))
+		finalDue = *p.DueDate
+	}
+	if p.ProjectID != nil && *p.ProjectID != project {
+		if err := checkProject(ctx, tx, *p.ProjectID); err != nil {
+			return nil, nil, err
+		}
+		set("project_id", null(*p.ProjectID))
+		finalProject = *p.ProjectID
+	}
+	if p.ParentID != nil && *p.ParentID != parent {
+		if err := checkMove(ctx, tx, u, id, parent, *p.ParentID); err != nil {
+			return nil, nil, err
+		}
+		set("parent_id", null(*p.ParentID))
+		finalParent = *p.ParentID
+	}
+	if p.Repeat != nil {
+		if err := checkRepeat(*p.Repeat); err != nil {
+			return nil, nil, err
+		}
+		finalRepeat = *p.Repeat
+	}
+	if finalRepeat != "" && finalParent != 0 {
+		return nil, nil, InputError("Only top-level tasks can repeat.")
+	}
+
+	reassigned := false
+	var added []int64
+	var oldOwner int64
+	var currentAssignees, finalPeople []int64
+	if p.Assignees != nil || p.Owner != nil || (becomingDone && finalRepeat != "") || (reopening && repeatNext != 0) {
+		var err error
+		currentAssignees, err = collect(ctx, tx, scanID,
+			`SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id`, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		finalPeople = currentAssignees
+	}
+	if p.Assignees != nil || p.Owner != nil {
+		var people []int64
+		switch {
+		case p.Owner == nil:
+			people = tidy(*p.Assignees)
+		case len(currentAssignees) > 1:
+			return nil, nil, InputError("This task has several owners. Change them on its own page.")
+		case *p.Owner != 0:
+			people = []int64{*p.Owner}
+		}
+		if len(currentAssignees) == 1 {
+			oldOwner = currentAssignees[0]
+		}
+		if !slices.Equal(people, currentAssignees) {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM task_assignees WHERE task_id = ?`, id); err != nil {
+				return nil, nil, err
+			}
+			if err := addAssignees(ctx, tx, id, people, currentAssignees); err != nil {
+				return nil, nil, err
+			}
+			reassigned = true
+			finalPeople = people
+			for _, pid := range people {
+				if !slices.Contains(currentAssignees, pid) {
+					if err := s.app.Notify(ctx, tx, core.InboxItem{
+						UserID: pid, ActorID: u.ID, Kind: "task_assigned", TaskID: id,
+					}); err != nil {
+						return nil, nil, err
+					}
+					added = append(added, pid)
+				}
+			}
+		}
+	}
+
+	if becomingDone && finalRepeat != "" && finalParent == 0 {
+		copyID, err := s.spawnRepeatTx(ctx, tx, u, now, id, repeatSpec{
+			title:      finalTitle,
+			body:       finalBody,
+			priority:   finalPriority,
+			due:        finalDue,
+			project:    finalProject,
+			oldProject: project,
+			repeat:     finalRepeat,
+			createdBy:  createdBy,
+			assignees:  finalPeople,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		finalRepeat = ""
+		set("repeat_next", copyID)
+	} else if reopening && repeatNext != 0 {
+		restored, err := s.reopenRepeatTx(ctx, tx, repeatNext, title, body, priority, due, project, currentAssignees)
+		if err != nil {
+			return nil, nil, err
+		}
+		set("repeat_next", nil)
+		if restored != "" && p.Repeat == nil {
+			finalRepeat = restored
+		}
+	}
+	if finalRepeat != repeat {
+		set("repeat", finalRepeat)
+	}
+
+	if len(sets) == 0 && !reassigned {
+		return nil, nil, nil
+	}
+	set("updated_by", u.ID)
+	set("updated_at", core.Stamp(now))
+	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, append(values, id)...); err != nil {
+		return nil, nil, err
+	}
+	var alert *urgentAlert
+	if len(added) > 0 && finalPriority == 1 {
+		owners, err := userNames(ctx, tx, finalPeople)
+		if err != nil {
+			return nil, nil, err
+		}
+		alert = &urgentAlert{TaskID: id, Title: finalTitle, Owners: owners}
+	}
+	undo := &UndoItem{TaskID: id, Patch: Patch{IfStill: &Patch{}}}
+	if p.Status != nil && *p.Status != status {
+		undo.Patch.Status = new(status)
+		undo.Patch.IfStill.Status = new(*p.Status)
+	}
+	if p.Priority != nil && *p.Priority != priority {
+		undo.Patch.Priority = new(priority)
+		undo.Patch.IfStill.Priority = new(*p.Priority)
+	}
+	if p.DueDate != nil && *p.DueDate != due {
+		undo.Patch.DueDate = new(due)
+		undo.Patch.IfStill.DueDate = new(*p.DueDate)
+	}
+	if p.ProjectID != nil && *p.ProjectID != project {
+		undo.Patch.ProjectID = new(project)
+		undo.Patch.IfStill.ProjectID = new(*p.ProjectID)
+	}
+	if p.Owner != nil && reassigned {
+		undo.Patch.Owner = new(oldOwner)
+		undo.Patch.IfStill.Owner = new(*p.Owner)
+	}
+	return undo, alert, nil
+}
+
+type repeatSpec struct {
+	title, body, due, repeat string
+	priority                 int
+	project, oldProject      int64
+	createdBy                int64
+	assignees                []int64
+}
+
+func nextDueDate(repeat, oldDue, today string) string {
+	todayT, err := time.Parse(time.DateOnly, today)
+	if err != nil {
+		return ""
+	}
+	base := todayT
+	if oldDue != "" {
+		if parsed, err := time.Parse(time.DateOnly, oldDue); err == nil {
+			base = parsed
+		}
+	}
+	switch repeat {
+	case "daily":
+		d := base.AddDate(0, 0, 1)
+		if !d.After(todayT) {
+			d = todayT.AddDate(0, 0, 1)
+		}
+		return d.Format(time.DateOnly)
+	case "weekdays":
+		d := base
+		if d.Before(todayT) {
+			d = todayT
+		}
+		for {
+			d = d.AddDate(0, 0, 1)
+			if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday && d.After(todayT) {
+				return d.Format(time.DateOnly)
+			}
+		}
+	case "weekly":
+		d := base.AddDate(0, 0, 7)
+		for !d.After(todayT) {
+			d = d.AddDate(0, 0, 7)
+		}
+		return d.Format(time.DateOnly)
+	case "monthly":
+		anchor := base.Day()
+		for m := 1; ; m++ {
+			last := time.Date(base.Year(), base.Month()+time.Month(m)+1, 0, 0, 0, 0, 0, time.UTC).Day()
+			d := time.Date(base.Year(), base.Month()+time.Month(m), min(anchor, last), 0, 0, 0, 0, time.UTC)
+			if d.After(todayT) {
+				return d.Format(time.DateOnly)
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Store) spawnRepeatTx(ctx context.Context, tx *sql.Tx, u *core.User, now time.Time, origID int64, sp repeatSpec) (int64, error) {
+	due := nextDueDate(sp.repeat, sp.due, core.Day(now))
+	stamp := core.Stamp(now)
+	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (project_id, parent_id, title, body, status, priority,
+			due_date, completed_at, created_by, updated_by, created_at, updated_at, source, repeat)
+		VALUES (?,NULL,?,?,'todo',?,?,NULL,?,?,?,?,'web',?)`,
+		null(sp.project), sp.title, sp.body, sp.priority, null(due),
+		sp.createdBy, u.ID, stamp, stamp, sp.repeat)
+	if err != nil {
+		return 0, err
+	}
+	copyID, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if err := addAssignees(ctx, tx, copyID, sp.assignees, sp.assignees); err != nil {
+		return 0, err
+	}
+
+	type subSpec struct {
+		id, project, createdBy int64
+		title, body            string
+		priority               int
+	}
+	subs, err := collect(ctx, tx, func(r *sql.Rows, s *subSpec) error {
+		return r.Scan(&s.id, &s.title, &s.body, &s.priority, &s.project, &s.createdBy)
+	}, `SELECT id, title, body, priority, COALESCE(project_id,0), created_by FROM tasks
+		WHERE parent_id = ? AND status <> 'archived' ORDER BY id`, origID)
+	if err != nil {
+		return 0, err
+	}
+	for _, sub := range subs {
+		subProj := sub.project
+		if subProj == sp.oldProject {
+			subProj = sp.project
+		}
+		sres, err := tx.ExecContext(ctx, `INSERT INTO tasks (project_id, parent_id, title, body, status, priority,
+				due_date, completed_at, created_by, updated_by, created_at, updated_at, source)
+			VALUES (?,?,?,?,'todo',?,NULL,NULL,?,?,?,?,'web')`,
+			null(subProj), copyID, sub.title, sub.body, sub.priority,
+			sub.createdBy, u.ID, stamp, stamp)
+		if err != nil {
+			return 0, err
+		}
+		newSubID, err := sres.LastInsertId()
+		if err != nil {
+			return 0, err
+		}
+		subAssignees, err := collect(ctx, tx, scanID,
+			`SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id`, sub.id)
+		if err != nil {
+			return 0, err
+		}
+		if err := addAssignees(ctx, tx, newSubID, subAssignees, subAssignees); err != nil {
+			return 0, err
+		}
+	}
+	return copyID, nil
+}
+
+// reopenRepeatTx deletes copyID and returns its repeat rule if copyID is
+// untouched (not edited, no comments, no hours, not done).
+func (s *Store) reopenRepeatTx(ctx context.Context, tx *sql.Tx, copyID int64, origTitle, origBody string, origPriority int, origDue string, origProject int64, origAssignees []int64) (string, error) {
+	var cStatus, cCreatedAt, cUpdatedAt, cRepeat, cTitle, cBody, cDue string
+	var cPriority int
+	var cParent, cProject int64
+	err := tx.QueryRowContext(ctx, `SELECT status, created_at, updated_at, repeat, title, body,
+			COALESCE(due_date,''), priority, COALESCE(parent_id,0), COALESCE(project_id,0)
+		FROM tasks WHERE id = ?`, copyID).
+		Scan(&cStatus, &cCreatedAt, &cUpdatedAt, &cRepeat, &cTitle, &cBody, &cDue, &cPriority, &cParent, &cProject)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if cStatus != "todo" || cUpdatedAt != cCreatedAt || cParent != 0 || cRepeat == "" {
+		return "", nil
+	}
+	if cTitle != origTitle || cBody != origBody || cPriority != origPriority || cProject != origProject {
+		return "", nil
+	}
+	if createdT, err := time.Parse(time.RFC3339, cCreatedAt); err == nil {
+		if cDue != nextDueDate(cRepeat, origDue, core.Day(createdT)) {
+			return "", nil
+		}
+	}
+	cAssignees, err := collect(ctx, tx, scanID,
+		`SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id`, copyID)
+	if err != nil {
+		return "", err
+	}
+	if !slices.Equal(cAssignees, origAssignees) {
+		return "", nil
+	}
+
+	var touched int
+	if err := tx.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM comments WHERE task_id = ?1 OR task_id IN (SELECT id FROM tasks WHERE parent_id = ?1)) +
+			(SELECT count(*) FROM time_entries WHERE task_id = ?1 OR task_id IN (SELECT id FROM tasks WHERE parent_id = ?1)) +
+			(SELECT count(*) FROM task_links WHERE task_id = ?1 OR task_id IN (SELECT id FROM tasks WHERE parent_id = ?1)) +
+			(SELECT count(*) FROM tasks WHERE parent_id = ?1 AND (status <> 'todo' OR updated_at <> created_at OR created_at <> ?2))`,
+		copyID, cCreatedAt).Scan(&touched); err != nil {
+		return "", err
+	}
+	if touched > 0 {
+		return "", nil
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, copyID); err != nil {
+		return "", err
+	}
+	return cRepeat, nil
 }
 
 // checkMove guards a change of task id's parent (either end may be 0).

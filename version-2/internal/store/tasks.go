@@ -27,6 +27,8 @@ type Task struct {
 	Priority    int    // 1 (urgent) to 4, 0 for none
 	DueDate     string // "YYYY-MM-DD" or ""
 	CompletedAt string // RFC 3339 or ""
+	Repeat      string // "", "daily", "weekdays", "weekly", "monthly"
+	RepeatNext  int64  // id of the copy created when done, or 0
 
 	ProjectID   int64 // 0 for none
 	ProjectName string
@@ -130,12 +132,14 @@ func (s *Store) load(ctx context.Context, u *core.User, ids []int64, withBody bo
 	today := s.app.Today()
 	found, err := collect(ctx, s.app.RDB, func(r *sql.Rows, t *Task) error {
 		err := r.Scan(&t.ID, &t.Title, &t.Body, &t.Status, &t.Priority, &t.DueDate, &t.CompletedAt,
+			&t.Repeat, &t.RepeatNext,
 			&t.ProjectID, &t.ProjectName, &t.ProjectSlug, &t.ParentID, &t.ParentTitle, &t.ParentVisible,
 			&t.CreatedBy, &t.CreatorName, &t.UpdatedBy, &t.UpdaterName, &t.CreatedAt, &t.UpdatedAt,
 			&t.Source, &t.ExternalID)
 		t.Delivery, t.Overdue, t.DaysLate = DeliveryOf(t.Status, t.DueDate, t.CompletedAt, today)
 		return err
 	}, `SELECT t.id, t.title, `+body+`, t.status, t.priority, COALESCE(t.due_date,''), COALESCE(t.completed_at,''),
+			t.repeat, COALESCE(t.repeat_next,0),
 			COALESCE(t.project_id,0), COALESCE(pr.name,''), COALESCE(pr.slug,''),
 			COALESCE(t.parent_id,0), COALESCE(pt.title,''), CASE WHEN pt.id IS NULL THEN 0 ELSE `+parentVis+` END,
 			t.created_by, cu.name, t.updated_by, uu.name, t.created_at, t.updated_at, t.source, COALESCE(t.external_id,'')
@@ -535,4 +539,51 @@ func (s *Store) Counts(ctx context.Context, u *core.User, f Filter) (Counts, err
 		&c.ByPriority[0], &c.ByPriority[1], &c.ByPriority[2], &c.ByPriority[3], &c.ByPriority[4],
 		&c.OnTime, &c.Late, &c.NoDueDate)
 	return c, err
+}
+
+// TaskGroup is a named group of tasks in display order.
+type TaskGroup struct {
+	Name  string
+	Tasks []Task
+}
+
+var dueGroupNames = [...]string{"Late", "Today", "Next 7 days", "Later", "No date"}
+
+// GroupTasks groups tasks into Late, Today, Next 7 days, Later and No date,
+// keeping the order within each group and omitting empty groups. today is
+// "YYYY-MM-DD" in India.
+func GroupTasks(tasks []Task, today string) []TaskGroup {
+	if len(tasks) == 0 {
+		return nil
+	}
+	var next7 string
+	if d, err := core.ParseDay(today); err == nil {
+		next7 = core.Day(d.AddDate(0, 0, 7))
+	}
+	var buckets [5][]Task
+	for _, t := range tasks {
+		idx := 4
+		switch {
+		case t.DueDate == "":
+			idx = 4
+		case next7 == "":
+			idx = 3
+		case t.DueDate < today:
+			idx = 0
+		case t.DueDate == today:
+			idx = 1
+		case t.DueDate <= next7:
+			idx = 2
+		default:
+			idx = 3
+		}
+		buckets[idx] = append(buckets[idx], t)
+	}
+	var groups []TaskGroup
+	for i, name := range dueGroupNames {
+		if len(buckets[i]) > 0 {
+			groups = append(groups, TaskGroup{Name: name, Tasks: buckets[i]})
+		}
+	}
+	return groups
 }

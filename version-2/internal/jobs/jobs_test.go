@@ -43,17 +43,43 @@ func backups(t *testing.T, env *coretest.Env) int {
 	return len(files)
 }
 
-func TestUrgentAlertOnWeekdayMorningsOnce(t *testing.T) {
+func TestMorningSummaryOnWeekdayMorningsOnce(t *testing.T) {
 	env := coretest.New(t)
 	env.SetNow(ist(env, 2, 12, 0))
 	add(t, env, store.NewTask{Title: "Fix <users/all> the gate", Priority: 1, DueDate: "2026-01-01"})
-	add(t, env, store.NewTask{Title: "Second rank", Priority: 2})
-	add(t, env, store.NewTask{Title: "Already finished", Priority: 1, Status: "done"})
+	add(t, env, store.NewTask{Title: "Due on Monday", Priority: 2, DueDate: "2026-01-05"})
+	add(t, env, store.NewTask{Title: "Needs owner task", Assignees: []int64{}})
+	add(t, env, store.NewTask{Title: "Later task", Priority: 3, DueDate: "2026-01-20"})
+	add(t, env, store.NewTask{Title: "Already finished", Priority: 1, DueDate: "2026-01-01", Status: "done"})
+	add(t, env, store.NewTask{Title: "Finished today", DueDate: "2026-01-05", Status: "done"})
+
+	// Approved leave covering Monday 5 Jan; pending, rejected, future and inactive leave must not appear.
+	inactive := env.AddUser("Idle User", "idle@example.com", core.RoleMember)
+	if _, err := env.DB.Exec(`UPDATE users SET active = 0 WHERE id = ?`, inactive.ID); err != nil {
+		t.Fatal(err)
+	}
+	stamp := core.Stamp(ist(env, 2, 12, 0))
+	for _, q := range []struct {
+		user                     int64
+		kind, start, end, reason string
+		status                   string
+	}{
+		{env.Member.ID, "sick", "2026-01-05", "2026-01-06", "secret-flu-reason", "approved"},
+		{env.Other.ID, "casual", "2026-01-05", "2026-01-05", "secret-pending", "pending"},
+		{env.Other.ID, "casual", "2026-01-08", "2026-01-09", "secret-future", "approved"},
+		{inactive.ID, "other", "2026-01-05", "2026-01-05", "secret-inactive", "approved"},
+	} {
+		if _, err := env.DB.Exec(`INSERT INTO leave_requests (user_id, kind, start_date, end_date, reason, status, created_at)
+			VALUES (?,?,?,?,?,?,?)`, q.user, q.kind, q.start, q.end, q.reason, q.status, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	s, other := newScheduler(env.App), newScheduler(env.App) // two containers
 	ctx := context.Background()
-	urgent := func() (out []string) {
+	summary := func() (out []string) {
 		for _, m := range env.Chats() {
-			if strings.Contains(m, "Urgent and open") {
+			if strings.Contains(m, "morning summary") {
 				out = append(out, m)
 			}
 		}
@@ -76,30 +102,65 @@ func TestUrgentAlertOnWeekdayMorningsOnce(t *testing.T) {
 		env.SetNow(c.when)
 		s.tick(ctx)
 		other.tick(ctx)
-		if got := len(urgent()); got != c.want {
+		if got := len(summary()); got != c.want {
 			t.Fatalf("%s: %d alerts, want %d", c.why, got, c.want)
 		}
 	}
-	msg := urgent()[0]
-	for _, want := range []string{"(P1): 1*", "<https://updesk.example.com/tasks/1|UP-1>", "‹users/all›", "Asha Admin", "4 days overdue"} {
+	msg := summary()[0]
+	for _, want := range []string{
+		"*UpDesk morning summary, 5 Jan*",
+		"*Late: 1*", "<https://updesk.example.com/tasks/1|UP-1>", "‹users/all›", "4 days overdue",
+		"*Due today: 1*", "Due on Monday",
+		"*Needs an owner: 1*", "Needs owner task",
+		"*Away today: 1*", "Mira Member",
+	} {
 		if !strings.Contains(msg, want) {
-			t.Errorf("alert lacks %q:\n%s", want, msg)
+			t.Errorf("summary lacks %q:\n%s", want, msg)
 		}
 	}
-	for _, not := range []string{"Second rank", "Already finished", "<users/all>"} {
+	for _, not := range []string{
+		"Later task", "Already finished", "Finished today", "<users/all>",
+		"sick", "secret-flu-reason", "Omar Other", "Idle User", "secret-",
+	} {
 		if strings.Contains(msg, not) {
-			t.Errorf("alert must not hold %q:\n%s", not, msg)
+			t.Errorf("summary must not hold %q:\n%s", not, msg)
 		}
 	}
 }
 
-func TestNoAlertWithoutUrgentTasks(t *testing.T) {
+func TestNoMorningSummaryWhenNothingToSay(t *testing.T) {
 	env := coretest.New(t)
-	add(t, env, store.NewTask{Title: "Calm", Priority: 3})
+	env.SetNow(ist(env, 5, 8, 0))
+	add(t, env, store.NewTask{Title: "Calm future", Priority: 2, DueDate: "2026-01-20"})
+	add(t, env, store.NewTask{Title: "Done already", Status: "done", DueDate: "2026-01-01", Assignees: []int64{}})
 	env.SetNow(ist(env, 5, 9, 0))
 	newScheduler(env.App).tick(context.Background())
 	if got := env.Chats(); len(got) != 0 {
 		t.Fatalf("chats = %q", got)
+	}
+}
+
+func TestMorningSummaryStaysWithinChatLimit(t *testing.T) {
+	env := coretest.New(t)
+	env.SetNow(ist(env, 5, 8, 0))
+	long := strings.Repeat("लंबा काम ", 100)
+	for range 12 {
+		add(t, env, store.NewTask{Title: long, DueDate: "2026-01-01", Assignees: []int64{}})
+		add(t, env, store.NewTask{Title: long, DueDate: "2026-01-05"})
+	}
+	stamp := core.Stamp(ist(env, 2, 12, 0))
+	for i := range 25 {
+		u := env.AddUser(strings.Repeat("Person ", 8)+string(rune('A'+i)), "p"+string(rune('a'+i))+"@example.com", core.RoleMember)
+		if _, err := env.DB.Exec(`INSERT INTO leave_requests (user_id, kind, start_date, end_date, status, created_at)
+			VALUES (?, 'casual', '2026-01-05', '2026-01-05', 'approved', ?)`, u.ID, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.SetNow(ist(env, 5, 9, 0))
+	newScheduler(env.App).tick(context.Background())
+	got := env.Chats()
+	if len(got) != 1 || len([]rune(got[0])) > 4096 {
+		t.Fatalf("messages %d, length %d", len(got), len([]rune(strings.Join(got, ""))))
 	}
 }
 

@@ -82,14 +82,18 @@ func nameKey(s string) string {
 // Project is a group of tasks. Everyone sees the list; admins change it in
 // UpTeam (core).
 type Project struct {
-	ID         int64
-	Name, Slug string
-	Archived   bool
+	ID          int64
+	Name, Slug  string
+	Description string
+	TargetDate  string // "YYYY-MM-DD" or ""
+	Archived    bool
 }
 
-func scanProject(r *sql.Rows, p *Project) error { return r.Scan(&p.ID, &p.Name, &p.Slug, &p.Archived) }
+func scanProject(r *sql.Rows, p *Project) error {
+	return r.Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.TargetDate, &p.Archived)
+}
 
-const projectCols = `id, name, slug, archived`
+const projectCols = `id, name, slug, description, COALESCE(target_date,''), archived`
 
 // Projects lists projects by name, archived ones (if asked for) last.
 func (s *Store) Projects(ctx context.Context, includeArchived bool) ([]Project, error) {
@@ -100,7 +104,7 @@ func (s *Store) Projects(ctx context.Context, includeArchived bool) ([]Project, 
 func (s *Store) project(ctx context.Context, where string, arg any) (Project, error) {
 	var p Project
 	err := s.app.RDB.QueryRowContext(ctx, `SELECT `+projectCols+` FROM projects WHERE `+where, arg).
-		Scan(&p.ID, &p.Name, &p.Slug, &p.Archived)
+		Scan(&p.ID, &p.Name, &p.Slug, &p.Description, &p.TargetDate, &p.Archived)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -127,4 +131,98 @@ func changedOne(res sql.Result, err error) error {
 		return ErrNotFound
 	}
 	return err
+}
+
+// DocRef is a document that mentions one or more visible tasks.
+type DocRef struct {
+	ID    int64
+	Title string
+}
+
+// ProjectSummary holds one viewer's view of a project: its details, visible
+// tasks, counts by status, logged minutes on those tasks, and documents that
+// mention them.
+type ProjectSummary struct {
+	Project  Project
+	Tasks    []Task
+	ByStatus map[string]int
+	Total    int
+	Minutes  int
+	Docs     []DocRef
+}
+
+// ProjectSummary returns one person's summary of project id, or ErrNotFound.
+func (s *Store) ProjectSummary(ctx context.Context, u *core.User, id int64) (ProjectSummary, error) {
+	if !signedIn(u) {
+		return ProjectSummary{}, ErrNotFound
+	}
+	proj, err := s.ProjectByID(ctx, id)
+	if err != nil {
+		return ProjectSummary{}, err
+	}
+	out := ProjectSummary{
+		Project:  proj,
+		ByStatus: make(map[string]int, len(core.Statuses)),
+	}
+	for _, st := range core.Statuses {
+		out.ByStatus[st] = 0
+	}
+
+	vis, visArgs := Visible(u, "t")
+	args := append([]any{id}, visArgs...)
+
+	rows, err := s.app.RDB.QueryContext(ctx, `SELECT t.status, count(*) FROM tasks t
+		WHERE t.project_id = ? AND `+vis+` GROUP BY t.status`, args...)
+	if err != nil {
+		return ProjectSummary{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var status string
+		var n int
+		if err := rows.Scan(&status, &n); err != nil {
+			return ProjectSummary{}, err
+		}
+		out.ByStatus[status] = n
+		out.Total += n
+	}
+	if err := rows.Err(); err != nil {
+		return ProjectSummary{}, err
+	}
+	rows.Close()
+
+	ids, err := collect(ctx, s.app.RDB, scanID, `SELECT t.id FROM tasks t
+		WHERE t.project_id = ? AND `+vis+`
+		ORDER BY (t.status IN ('done','archived')), t.priority = 0, t.priority, t.due_date IS NULL, t.due_date, t.id
+		LIMIT 500`, args...)
+	if err != nil {
+		return ProjectSummary{}, err
+	}
+	if out.Tasks, err = s.load(ctx, u, ids, false); err != nil {
+		return ProjectSummary{}, err
+	}
+
+	minQuery := `SELECT COALESCE(sum(e.minutes),0) FROM time_entries e
+		JOIN tasks t ON t.id = e.task_id
+		WHERE t.project_id = ? AND ` + vis
+	minArgs := slices.Clone(args)
+	if !u.IsLead() {
+		minQuery += ` AND e.user_id = ?`
+		minArgs = append(minArgs, u.ID)
+	}
+	if err := s.app.RDB.QueryRowContext(ctx, minQuery, minArgs...).Scan(&out.Minutes); err != nil {
+		return ProjectSummary{}, err
+	}
+
+	out.Docs, err = collect(ctx, s.app.RDB, func(r *sql.Rows, d *DocRef) error {
+		return r.Scan(&d.ID, &d.Title)
+	}, `SELECT DISTINCT d.id, d.title FROM doc_tasks x
+		JOIN docs d ON d.id = x.doc_id
+		JOIN tasks t ON t.id = x.task_id
+		WHERE t.project_id = ? AND d.archived = 0 AND `+vis+`
+		ORDER BY d.title COLLATE NOCASE, d.id LIMIT 200`, args...)
+	if err != nil {
+		return ProjectSummary{}, err
+	}
+	return out, nil
 }

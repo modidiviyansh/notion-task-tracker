@@ -43,6 +43,9 @@ var (
 	dashRE    = regexp.MustCompile(`^([0-9]{1,2})-([0-9]{1,2})-(20[0-9]{2})$`)
 	isoRE     = regexp.MustCompile(`^(20[0-9]{2})-([0-9]{2})-([0-9]{2})$`)
 	countRE   = regexp.MustCompile(`^[0-9]{1,3}$`)
+	time12RE  = regexp.MustCompile(`^(1[0-2]|[1-9])(:[0-5][0-9])?(am|pm)$`)
+	time24RE  = regexp.MustCompile(`^([01]?[0-9]|2[0-3]):[0-5][0-9]$`)
+	hourRE    = regexp.MustCompile(`^(1[0-2]|[1-9])(:[0-5][0-9])?$`)
 )
 
 var priorities = map[string]int{
@@ -63,11 +66,40 @@ var fullWeekdays = map[string]time.Weekday{
 	"thursday": time.Thursday, "friday": time.Friday, "saturday": time.Saturday, "sunday": time.Sunday,
 }
 
-// Short forms are ordinary words too often to count without "by", "next" etc.
+// Short forms are ordinary words too often to count without "by", "next" etc.,
+// except unambiguous ones when they end the title.
 var shortWeekdays = map[string]time.Weekday{
 	"mon": time.Monday, "tue": time.Tuesday, "tues": time.Tuesday, "wed": time.Wednesday,
 	"thu": time.Thursday, "thur": time.Thursday, "thurs": time.Thursday, "fri": time.Friday,
 	"sat": time.Saturday, "sun": time.Sunday,
+}
+
+var endShortWeekdays = map[string]bool{
+	"mon": true, "tue": true, "tues": true, "thu": true, "thur": true, "thurs": true, "fri": true,
+}
+
+var dayParts = map[string]bool{
+	"morning": true, "afternoon": true, "evening": true, "night": true, "noon": true, "midnight": true,
+}
+
+var timeGuards = map[string]bool{
+	"from": true, "to": true, "until": true, "till": true, "after": true, "before": true,
+	"since": true, "between": true, "and": true,
+}
+
+var fractionVerbs = map[string]bool{
+	"cut": true, "cuts": true, "cutting": true,
+	"reduce": true, "reduces": true, "reduced": true, "reducing": true, "reduction": true,
+	"lower": true, "lowers": true, "lowered": true,
+	"increase": true, "increases": true, "increased": true,
+	"decrease": true, "decreases": true, "decreased": true,
+	"shrink": true, "shrinks": true, "grow": true, "grows": true, "grew": true,
+	"drop": true, "drops": true, "dropped": true, "raise": true, "raises": true, "raised": true,
+	"trim": true, "trims": true, "trimmed": true, "slash": true, "slashes": true, "slashed": true,
+	"split": true, "splits": true, "divide": true, "divides": true, "divided": true,
+	"multiply": true, "multiplies": true, "multiplied": true,
+	"scale": true, "scales": true, "scaled": true,
+	"halve": true, "halves": true, "halved": true,
 }
 
 // A date right after one of these is not a due date: "since monday", "minutes of
@@ -122,9 +154,32 @@ func Parse(line string, now time.Time) Quick {
 		}
 	}
 
+	dateMatched, dateFrom := false, len(tokens)
 	if d, ok := findDate(tokens, today); ok {
 		q.Due = d.date.Format(time.DateOnly)
+		dateMatched, dateFrom = true, d.from
 		for i := d.from; i < d.to; i++ {
+			tokens[i].used = true
+		}
+	}
+
+	lastUnused := -1
+	for i := len(tokens) - 1; i >= 0; i-- {
+		if !tokens[i].used {
+			lastUnused = i
+			break
+		}
+	}
+	if lastUnused >= 0 && (tokens[lastUnused].word == "urgent" || tokens[lastUnused].word == "asap") && priorityAt < lastUnused {
+		q.Priority = 1
+		tokens[lastUnused].used = true
+	}
+
+	for i := range tokens {
+		if tokens[i].used || tokens[i].word != "for" || !tokens[i].bare() {
+			continue
+		}
+		if slices.Contains(people, i+1) && atEnd(tokens, i+1) && (!dateMatched || dateFrom <= i) {
 			tokens[i].used = true
 		}
 	}
@@ -162,6 +217,7 @@ func findDate(tokens []token, today time.Time) (match, bool) {
 			i++
 			continue
 		}
+		m = extendTimeBefore(tokens, m)
 		if !found || m.prefixed || !best.prefixed {
 			best, found = m, true
 		}
@@ -222,7 +278,15 @@ func dateAt(tokens []token, i int, today time.Time) (match, bool) {
 	}
 	from, prefix, blocked := lead(tokens, i)
 	ok := func(n int, d time.Time) (match, bool) {
-		return match{from: from, to: i + n, date: d, prefixed: prefix != ""}, true
+		end := i + n + matchTimeAfter(tokens, i+n)
+		return match{from: from, to: end, date: d, prefixed: prefix != ""}, true
+	}
+	endOk := func(n int, d time.Time) (match, bool) {
+		end := i + n + matchTimeAfter(tokens, i+n)
+		if prefix == "" && !atEnd(tokens, end) {
+			return match{}, false
+		}
+		return match{from: from, to: end, date: d, prefixed: prefix != ""}, true
 	}
 	// phrase is true when the next words are these, unbroken by punctuation.
 	phrase := func(words ...string) bool {
@@ -246,7 +310,7 @@ func dateAt(tokens []token, i int, today time.Time) (match, bool) {
 	}
 
 	switch w {
-	case "today", "tonight":
+	case "today", "tonight", "eod":
 		return ok(1, today)
 	case "tomorrow", "tmrw":
 		return ok(1, today.AddDate(0, 0, 1))
@@ -254,31 +318,62 @@ func dateAt(tokens []token, i int, today time.Time) (match, bool) {
 		return ok(1, onOrAfter(today, time.Friday))
 	case "eom":
 		return ok(1, time.Date(today.Year(), today.Month()+1, 0, 0, 0, 0, 0, time.UTC))
+	case "end":
+		if phrase("end", "of", "week") {
+			return endOk(3, onOrAfter(today, time.Friday))
+		}
+		if phrase("end", "of", "the", "week") {
+			return endOk(4, onOrAfter(today, time.Friday))
+		}
+		if phrase("end", "of", "month") {
+			return endOk(3, time.Date(today.Year(), today.Month()+1, 0, 0, 0, 0, 0, time.UTC))
+		}
+		if phrase("end", "of", "the", "month") {
+			return endOk(4, time.Date(today.Year(), today.Month()+1, 0, 0, 0, 0, 0, time.UTC))
+		}
 	case "in":
 		n, unit := wordAt(tokens, i+1), wordAt(tokens, i+2)
 		days := map[string]int{"day": 1, "days": 1, "week": 7, "weeks": 7}[unit]
+		end := i + 3 + matchTimeAfter(tokens, i+3)
 		// Mid-sentence it is a duration: "fill in 2 days leave".
-		if days == 0 || !countRE.MatchString(n) || !phrase("in", n, unit) || prefix != "due" && !atEnd(tokens, i+3) {
+		if days == 0 || !countRE.MatchString(n) || !phrase("in", n, unit) || prefix != "due" && !atEnd(tokens, end) {
 			return match{}, false
 		}
 		count, _ := strconv.Atoi(n)
 		if count < 1 || count*days > 366 {
 			return match{}, false
 		}
-		return ok(3, today.AddDate(0, 0, count*days))
+		return match{from: from, to: end, date: today.AddDate(0, 0, count*days), prefixed: prefix != ""}, true
 	case "next", "this":
 		next := wordAt(tokens, i+1)
+		if !tokens[i].bare() {
+			return match{}, false
+		}
+		if w == "next" && next == "week" {
+			monday := today.AddDate(0, 0, 7-sinceMonday(today.Weekday()))
+			return endOk(2, monday)
+		}
+		if w == "this" && next == "week" {
+			return endOk(2, onOrAfter(today, time.Friday))
+		}
+		if w == "next" && next == "month" {
+			return endOk(2, time.Date(today.Year(), today.Month()+1, 1, 0, 0, 0, 0, time.UTC))
+		}
+		if w == "this" && next == "weekend" {
+			return endOk(2, onOrAfter(today, time.Saturday))
+		}
 		day, known := fullWeekdays[next]
 		if !known {
 			day, known = shortWeekdays[next]
 			// "this sun screen", "next sat scores": too doubtful. "next sun" may
 			// end a line.
+			end := i + 2 + matchTimeAfter(tokens, i+2)
 			if (next == "sat" || next == "sun") && prefix != "by" && prefix != "due" &&
-				(w == "this" || !atEnd(tokens, i+2)) {
+				(w == "this" || !atEnd(tokens, end)) {
 				known = false
 			}
 		}
-		if !known || !tokens[i].bare() {
+		if !known {
 			return match{}, false
 		}
 		if w == "this" {
@@ -290,20 +385,23 @@ func dateAt(tokens []token, i int, today time.Time) (match, bool) {
 	}
 
 	if day, known := fullWeekdays[w]; known {
-		if prefix == "" && !atEnd(tokens, i+1) {
-			return match{}, false
-		}
-		return ok(1, onOrAfter(today.AddDate(0, 0, 1), day))
+		return endOk(1, onOrAfter(today.AddDate(0, 0, 1), day))
 	}
 	if day, known := shortWeekdays[w]; known {
+		if prefix == "" {
+			if !endShortWeekdays[w] {
+				return match{}, false
+			}
+			return endOk(1, onOrAfter(today.AddDate(0, 0, 1), day))
+		}
 		// "Report on SAT scores" must stay a title.
-		if prefix == "" || (w == "sat" || w == "sun") && prefix == "on" {
+		if (w == "sat" || w == "sun") && prefix == "on" {
 			return match{}, false
 		}
 		return ok(1, onOrAfter(today.AddDate(0, 0, 1), day))
 	}
 
-	// "5 jan", "5th of january", "5 jan 2027"
+	// "5 jan", "5th of january", "5 jan 2027", and "on/by the 30th"
 	if day, ordinal, valid := dayNumber(w); valid {
 		n := 1
 		if tokens[i].bare() && wordAt(tokens, i+n) == "of" && tokens[i+n].bare() {
@@ -311,19 +409,27 @@ func dateAt(tokens []token, i int, today time.Time) (match, bool) {
 		}
 		name := wordAt(tokens, i+n)
 		month, known := months[name]
-		if !known || !tokens[i+n-1].bare() && !strings.EqualFold(tokens[i+n-1].raw, w+".") {
-			return match{}, false
+		if known && (tokens[i+n-1].bare() || strings.EqualFold(tokens[i+n-1].raw, w+".")) {
+			year, used, readable := yearAfter(tokens, i+n)
+			if (name == "may" || name == "march") && !ordinal && prefix != "by" && prefix != "due" &&
+				year == 0 && !atEnd(tokens, i+n+1) {
+				return match{}, false
+			}
+			d, valid := dayMonth(today, day, month, year)
+			if !readable || !valid {
+				return match{}, false
+			}
+			return ok(n+1+used, d)
 		}
-		year, used, readable := yearAfter(tokens, i+n)
-		if (name == "may" || name == "march") && !ordinal && prefix != "by" && prefix != "due" &&
-			year == 0 && !atEnd(tokens, i+n+1) {
-			return match{}, false
+		if ordinal && prefix != "" {
+			end := i + 1 + matchTimeAfter(tokens, i+1)
+			if prefix == "due" || atEnd(tokens, end) {
+				if d, ok := nextDayOfMonth(today, day); ok {
+					return match{from: from, to: end, date: d, prefixed: true}, true
+				}
+			}
 		}
-		d, valid := dayMonth(today, day, month, year)
-		if !readable || !valid {
-			return match{}, false
-		}
-		return ok(n+1+used, d)
+		return match{}, false
 	}
 
 	// "jan 5", "january 5th, 2027"
@@ -350,10 +456,121 @@ func dateAt(tokens []token, i int, today time.Time) (match, bool) {
 	}
 
 	// "Class 11/12" names two classes, not 11 December.
-	if d, valid := numeric(w, prefix, atEnd(tokens, i+1), today); valid && !classWords[wordAt(tokens, i-1)] {
-		return ok(1, d)
+	end := i + 1 + matchTimeAfter(tokens, i+1)
+	if d, valid := numeric(w, prefix, atEnd(tokens, end), hasFractionVerb(tokens[:from]), today); valid && !classWords[wordAt(tokens, i-1)] {
+		return match{from: from, to: end, date: d, prefixed: prefix != ""}, true
 	}
 	return match{}, false
+}
+
+func hasFractionVerb(tokens []token) bool {
+	for _, t := range tokens {
+		if !t.used && fractionVerbs[t.word] {
+			return true
+		}
+	}
+	return false
+}
+
+// matchTimeAfter returns how many time or part-of-day tokens follow at j.
+func matchTimeAfter(tokens []token, j int) int {
+	if j <= 0 || j >= len(tokens) || tokens[j].used {
+		return 0
+	}
+	if !tokens[j-1].bare() && !strings.HasSuffix(tokens[j-1].raw, ",") {
+		return 0
+	}
+	if n := matchClock(tokens, j); n > 0 {
+		return n
+	}
+	w := wordAt(tokens, j)
+	if dayParts[w] {
+		return 1
+	}
+	if w == "at" && tokens[j].bare() {
+		if n := matchClock(tokens, j+1); n > 0 {
+			return 1 + n
+		}
+		next := wordAt(tokens, j+1)
+		if next == "noon" || next == "midnight" || next == "night" {
+			return 2
+		}
+	}
+	if w == "in" && tokens[j].bare() && wordAt(tokens, j+1) == "the" && tokens[j+1].bare() {
+		next := wordAt(tokens, j+2)
+		if next == "morning" || next == "afternoon" || next == "evening" {
+			return 3
+		}
+	}
+	return 0
+}
+
+func matchClock(tokens []token, k int) int {
+	w := wordAt(tokens, k)
+	if w == "" {
+		return 0
+	}
+	if tokens[k].bare() && hourRE.MatchString(w) {
+		next := wordAt(tokens, k+1)
+		if next == "am" || next == "pm" {
+			return 2
+		}
+	}
+	if time12RE.MatchString(w) || time24RE.MatchString(w) {
+		return 1
+	}
+	return 0
+}
+
+// extendTimeBefore pulls an adjacent leading time ("at 3pm", "3pm", "by 5pm")
+// into a matched date.
+func extendTimeBefore(tokens []token, m match) match {
+	j := m.from - 1
+	if j < 0 || tokens[j].used {
+		return m
+	}
+	if !tokens[j].bare() && !strings.HasSuffix(tokens[j].raw, ",") {
+		return m
+	}
+	tFrom := -1
+	if time12RE.MatchString(tokens[j].word) || time24RE.MatchString(tokens[j].word) {
+		tFrom = j
+	} else if (tokens[j].word == "am" || tokens[j].word == "pm") && j-1 >= 0 && !tokens[j-1].used &&
+		tokens[j-1].bare() && hourRE.MatchString(tokens[j-1].word) {
+		tFrom = j - 1
+	}
+	if tFrom < 0 {
+		return m
+	}
+	prev := wordAt(tokens, tFrom-1)
+	if prev == "at" && tokens[tFrom-1].bare() {
+		m.from = tFrom - 1
+		return m
+	}
+	if (prev == "by" || prev == "due") &&
+		(strings.ToLower(tokens[tFrom-1].raw) == prev || strings.ToLower(tokens[tFrom-1].raw) == prev+":") {
+		m.from = tFrom - 1
+		m.prefixed = true
+		return m
+	}
+	if timeGuards[prev] {
+		return m
+	}
+	m.from = tFrom
+	return m
+}
+
+func nextDayOfMonth(today time.Time, day int) (time.Time, bool) {
+	if day < 1 || day > 31 {
+		return time.Time{}, false
+	}
+	for m := 0; m <= 2; m++ {
+		t := time.Date(today.Year(), today.Month()+time.Month(m), day, 0, 0, 0, 0, time.UTC)
+		if t.Day() == day && !t.Before(today) {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // dayNumber reads "5" or "5th". A wrong ending ("13rd") is not a day.
@@ -399,7 +616,7 @@ func yearAfter(tokens []token, i int) (year, used int, readable bool) {
 }
 
 // numeric reads day-first dates: 05/01, 5/1/27, 05-01-2027, and 2027-01-05.
-func numeric(w, prefix string, last bool, today time.Time) (time.Time, bool) {
+func numeric(w, prefix string, last, fractionCtx bool, today time.Time) (time.Time, bool) {
 	if m := isoRE.FindStringSubmatch(w); m != nil {
 		year, _ := strconv.Atoi(m[1])
 		month, _ := strconv.Atoi(m[2])
@@ -419,7 +636,7 @@ func numeric(w, prefix string, last bool, today time.Time) (time.Time, bool) {
 	if m[3] != "" && year < 100 {
 		year += 2000
 	}
-	if m[3] == "" && !yearless(m[1], m[2], day, month, prefix, last) {
+	if m[3] == "" && !yearless(m[1], m[2], day, month, prefix, last, fractionCtx) {
 		return time.Time{}, false
 	}
 	return dayMonth(today, day, time.Month(month), year)
@@ -428,7 +645,7 @@ func numeric(w, prefix string, last bool, today time.Time) (time.Time, bool) {
 // yearless decides whether "d/m" without a year is a date rather than "24/7",
 // "1/2 price", "10/12 tasks" or a score of "12/12". last reports that nothing
 // but tags follows it.
-func yearless(d, m string, day, month int, prefix string, last bool) bool {
+func yearless(d, m string, day, month int, prefix string, last, fractionCtx bool) bool {
 	switch {
 	case d == "24" && m == "7":
 		return false
@@ -436,6 +653,8 @@ func yearless(d, m string, day, month int, prefix string, last bool) bool {
 		return true
 	case prefix == "on" && len(d) == 1 && len(m) == 1 && day <= month:
 		return false // "on 1/2 price", "on 2/2 items"
+	case prefix == "by" && fractionCtx && len(d) == 1 && len(m) == 1 && day <= month:
+		return false // "Cut budget by 1/2"
 	case prefix != "":
 		return day > month || last // "by 10/12 tickets" is a count
 	}

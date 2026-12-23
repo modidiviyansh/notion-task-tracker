@@ -20,12 +20,14 @@ import (
 	"updesk/internal/inbox"
 	"updesk/internal/jobs"
 	"updesk/internal/leave"
+	"updesk/internal/projects"
 	"updesk/internal/search"
 	"updesk/internal/tasks"
 )
 
 func register(app *core.App) {
 	tasks.Register(app)
+	projects.Register(app)
 	docs.Register(app)
 	hours.Register(app)
 	leave.Register(app)

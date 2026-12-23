@@ -1,0 +1,51 @@
+{{define "head"}}<link rel="stylesheet" href="{{asset "projects/projects.css"}}">{{end}}
+
+{{define "content"}}
+{{with .Data}}
+<header class="page-head">
+  <div>
+    <p class="kicker">UpProjects</p>
+    <h1>Projects</h1>
+    <p>{{len .Items}} {{if eq (len .Items) 1}}project{{else}}projects{{end}} · {{.TotalOpen}} open {{if eq .TotalOpen 1}}task{{else}}tasks{{end}}</p>
+  </div>
+  <div class="row">
+    <div class="seg" role="navigation" aria-label="View">
+      <a href="/projects" aria-current="page">Projects</a>
+      <a href="/tasks">List</a>
+      <a href="/board">Board</a>
+    </div>
+    <a class="btn" href="/templates">New from template</a>
+  </div>
+</header>
+
+{{if .HasArchived}}<div class="toolbar-row">
+  <a class="chip" href="/projects{{if not .Archived}}?archived=1{{end}}"{{if .Archived}} aria-current="true"{{end}}>{{if .Archived}}Showing archived &times;{{else}}Show archived{{end}}</a>
+</div>{{end}}
+
+{{if .Items}}
+<div class="proj-list">
+  {{range .Items}}<section class="proj-section">
+    <div class="proj-head">
+      <h2 class="proj-name"><a href="/projects/{{.ID}}">{{.Name}}</a></h2>
+      {{if .Archived}}<span class="pill">Archived</span>{{end}}
+      <span class="progress proj-bar" role="progressbar" aria-label="{{.Name}} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{.PercentDone}}"><span style="width:{{pct .Done .ActiveTotal}}%"></span></span>
+      <span class="proj-stats">{{.PercentDone}}% done · {{.Open}} open{{if .Late}} · <span class="late">{{.Late}} late</span>{{else if .Open}} · on track{{end}}{{if .TargetDate}} · <span{{if isTargetLate .TargetDate .Open}} class="late"{{end}}>Target {{date .TargetDate}}</span>{{end}}{{if .Minutes}} · {{duration .Minutes}}{{end}}</span>
+      <span class="spacer"></span>
+      <a class="proj-open" href="/projects/{{.ID}}">Open project</a>
+    </div>
+    {{if .Rows}}<ul class="proj-rows">
+      {{range .Rows}}{{template "project-task-row" .}}{{end}}
+    </ul>{{end}}
+    {{if .MoreOpen}}<div class="proj-more"><a href="/projects/{{.ID}}">+{{.MoreOpen}} more open {{if eq .MoreOpen 1}}task{{else}}tasks{{end}}</a></div>{{end}}
+  </section>{{end}}
+</div>
+{{else}}
+<div class="empty card">
+  {{if gt .Pager.Page 1}}<p>Nothing more on this page.</p>
+  {{else if $.User.IsLead}}<p>No projects yet.{{if $.User.IsAdmin}} Add one in <a href="/team">UpTeam</a>.{{end}}</p>
+  {{else}}<p>All caught up. You have no tasks in any project yet.</p>{{end}}
+</div>
+{{end}}
+{{template "pager" .Pager}}
+{{end}}
+{{end}}

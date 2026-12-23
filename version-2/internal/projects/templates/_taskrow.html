@@ -1,0 +1,15 @@
+{{define "project-task-row"}}
+<li class="task-row{{if not .Open}} is-done{{end}}">
+  {{if ne .Status "archived"}}<form method="post" action="/tasks/{{.ID}}/set" data-quick>
+    <input type="hidden" name="field" value="status">
+    <input type="hidden" name="next" value="{{.Here}}">
+    <button class="tick" name="value" value="{{if eq .Status "done"}}todo{{else}}done{{end}}" aria-pressed="{{if eq .Status "done"}}true{{else}}false{{end}}" aria-label="{{if eq .Status "done"}}Reopen{{else}}Mark done{{end}}: {{.Title}}" title="{{if eq .Status "done"}}Reopen{{else}}Mark done{{end}}"></button>
+  </form>{{end}}
+  {{if and .Open (eq .Priority 1)}}<span class="dot-urgent" title="P1 Urgent" aria-label="Urgent"></span>{{end}}
+  <a class="task-title truncate" href="/tasks/{{.ID}}">{{.Title}}</a>
+  {{if .Subtasks}}<span class="task-meta" title="Subtasks done">{{.SubtasksDone}}/{{.Subtasks}}</span>{{end}}
+  {{if .Repeat}}<span class="task-meta task-repeat" title="Repeats {{.Repeat}}">&#8635; {{.Repeat}}</span>{{end}}
+  {{$due := dueText .Task}}{{if $due}}<span class="task-due{{if .Overdue}} late{{end}}">{{$due}}</span>{{end}}
+  {{if .Assignees}}<span class="avatars">{{range $i, $p := .Assignees}}{{if lt $i 3}}{{template "avatar" $p.Name}}{{end}}{{end}}</span>{{else if .Open}}<span class="avatar av-none" title="No owner">?</span>{{end}}
+</li>
+{{end}}

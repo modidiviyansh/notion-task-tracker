@@ -1,0 +1,84 @@
+{{define "head"}}<link rel="stylesheet" href="{{asset "projects/projects.css"}}">{{end}}
+
+{{define "content"}}
+{{with .Data}}
+<header class="page-head">
+  <div>
+    <p class="kicker"><a href="/projects">Projects</a> / Templates</p>
+    <h1>Task <em>templates.</em></h1>
+    <p>Start a recurring checklist in one click.</p>
+  </div>
+  <div class="row">
+    <a class="btn" href="/projects">Back to projects</a>
+  </div>
+</header>
+
+{{if $.User.IsLead}}
+  {{if .Form.Error}}<p class="flash flash-error" role="alert">{{.Form.Error}}</p>{{end}}
+  <details class="card tpl-create"{{if .Form.Open}} open{{end}}>
+    <summary class="tpl-summary">New template</summary>
+    <form class="stack tpl-form" method="post" action="/templates">
+      <div class="form-row">
+        <label class="field">Template name <input type="text" name="name" value="{{.Form.Name}}" required maxlength="200" placeholder="e.g. Monthly newsletter"></label>
+        <label class="field">Task title <input type="text" name="title" value="{{.Form.Title}}" required maxlength="1000" placeholder="e.g. Send monthly newsletter"></label>
+      </div>
+      <div class="form-row">
+        <label class="field">Project
+          <select name="project">
+            <option value="0">No project</option>
+            {{$pid := .Form.ProjectID}}
+            {{range .Projects}}<option value="{{.ID}}"{{if eq .ID $pid}} selected{{end}}>{{.Name}}</option>{{end}}
+          </select>
+        </label>
+        <label class="field">Priority
+          <select name="priority">
+            <option value="0">None</option>
+            {{$pri := .Form.Priority}}
+            {{range priorities}}<option value="{{.}}"{{if eq . $pri}} selected{{end}}>{{priority .}}</option>{{end}}
+          </select>
+        </label>
+      </div>
+      <label class="field">Description <textarea name="body" rows="3" maxlength="20000" placeholder="Optional task notes">{{.Form.Body}}</textarea></label>
+      <label class="field">Subtasks, one per line <textarea name="subtasks" rows="4" maxlength="20000" placeholder="Draft copy&#10;Proofread&#10;Schedule send">{{.Form.Subtasks}}</textarea></label>
+      <div class="row end"><button class="btn btn-primary">Create template</button></div>
+    </form>
+  </details>
+{{end}}
+
+{{if .Templates}}
+  <div class="tpl-grid">
+    {{range .Templates}}<section class="card tpl-card">
+      <div class="row between tpl-head">
+        <div class="grow">
+          <h2 class="card-title">{{.Name}}</h2>
+          <p class="tpl-title muted">{{.Title}}</p>
+        </div>
+        <div class="row">
+          <form method="post" action="/templates/{{.ID}}/use">
+            <button class="btn btn-sm btn-primary">Use</button>
+          </form>
+          {{if $.User.IsLead}}<form method="post" action="/templates/{{.ID}}/delete" data-confirm="Delete template &quot;{{.Name}}&quot;?">
+            <button class="btn btn-sm btn-danger">Delete</button>
+          </form>{{end}}
+        </div>
+      </div>
+      {{if or .Priority .ProjectName}}<div class="row tpl-meta">
+        {{template "priority" .Priority}}
+        {{if .ProjectName}}<span class="pill">{{.ProjectName}}</span>{{end}}
+      </div>{{end}}
+      {{if .Subtasks}}<ul class="tpl-subs">
+        {{range .Subtasks}}<li>{{.}}</li>{{end}}
+      </ul>{{end}}
+      {{if .Body}}<details class="tpl-body">
+        <summary class="hint">Description</summary>
+        <div class="prose">{{markdown .Body}}</div>
+      </details>{{end}}
+    </section>{{end}}
+  </div>
+{{else}}
+  <div class="empty card">
+    <p>No templates yet.{{if $.User.IsLead}} Open "New template" above or save a task as a template.{{end}}</p>
+  </div>
+{{end}}
+{{end}}
+{{end}}

@@ -6,12 +6,15 @@
 package tasks
 
 import (
+	"crypto/rand"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"html/template"
 	"io/fs"
 	"net/http"
 	"strconv"
+	"sync"
 
 	"updesk/internal/core"
 	"updesk/internal/store"
@@ -23,10 +26,19 @@ var templateFiles embed.FS
 //go:embed static
 var staticFiles embed.FS
 
+type bodyUndo struct {
+	userID, taskID int64
+	value, from    string
+}
+
 type feature struct {
 	app   *core.App
 	store *store.Store
 	views *core.Views
+
+	undoMu    sync.Mutex
+	bodyUndos map[string]bodyUndo
+	undoOrder []string
 }
 
 // Register adds the routes of this feature.
@@ -118,6 +130,35 @@ func returnTo(r *http.Request, fallback string) string {
 		return core.SafeNext(next)
 	}
 	return fallback
+}
+
+func (f *feature) saveBodyUndo(userID, taskID int64, value, from string) string {
+	var raw [12]byte
+	_, _ = rand.Read(raw[:])
+	tok := "@undo:" + hex.EncodeToString(raw[:])
+	f.undoMu.Lock()
+	defer f.undoMu.Unlock()
+	if f.bodyUndos == nil {
+		f.bodyUndos = map[string]bodyUndo{}
+	}
+	if len(f.undoOrder) >= 32 {
+		delete(f.bodyUndos, f.undoOrder[0])
+		f.undoOrder = f.undoOrder[1:]
+	}
+	f.bodyUndos[tok] = bodyUndo{userID: userID, taskID: taskID, value: value, from: from}
+	f.undoOrder = append(f.undoOrder, tok)
+	return tok
+}
+
+func (f *feature) takeBodyUndo(userID, taskID int64, tok string) (value, from string, ok bool) {
+	f.undoMu.Lock()
+	defer f.undoMu.Unlock()
+	e, found := f.bodyUndos[tok]
+	if !found || e.userID != userID || e.taskID != taskID {
+		return "", "", false
+	}
+	delete(f.bodyUndos, tok)
+	return e.value, e.from, true
 }
 
 func lateLabel(days int) string {

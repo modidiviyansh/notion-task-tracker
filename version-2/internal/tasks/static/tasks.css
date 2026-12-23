@@ -72,7 +72,8 @@ a.cal-num:hover { text-decoration: underline; }
 .editor textarea { margin: 8px 0 4px; font: 13px/1.55 var(--f-mono); }
 #subtasks .bar-track { margin-bottom: 6px; }
 .list-row.sub > .trow-title { flex: 1 1 140px; } /* on a phone the rest wraps */
-.add-sub { margin: 10px 0 0; flex-wrap: nowrap; }
+.add-sub { margin: 10px 0 0; flex-wrap: nowrap; align-items: flex-end; }
+.sub-input { min-height: 34px; height: 34px; resize: vertical; field-sizing: content; max-height: 180px; }
 .tick { position: relative; display: block; width: 20px; height: 20px; padding: 0; border: 1.5px solid var(--muted); border-radius: 50%; background: none; cursor: pointer; transition: background .15s var(--ease), border-color .15s var(--ease); }
 .tick:hover { border-color: var(--ok); }
 .tick.is-on { background: var(--ok); border-color: var(--ok); }

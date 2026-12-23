@@ -17,6 +17,17 @@
   </form>
 </header>
 
+<nav class="tabs" aria-label="Task views">
+  <a href="/tasks?tab=focus{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}{{if .PersonID}}&amp;person={{.PersonID}}{{end}}">Focus <kbd class="key-hint js-only">1</kbd></a>
+  <a href="/tasks?tab=mine{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}{{if .PersonID}}&amp;person={{.PersonID}}{{end}}">My work <kbd class="key-hint js-only">2</kbd></a>
+  <a href="/tasks?tab=upcoming{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}{{if .PersonID}}&amp;person={{.PersonID}}{{end}}">Upcoming</a>
+  <a href="/tasks?tab=slipping{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}{{if .PersonID}}&amp;person={{.PersonID}}{{end}}">Slipping</a>
+  {{if $.User.IsLead}}<a href="/tasks?tab=unowned{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}">Needs an owner</a>{{end}}
+  <a href="/tasks?tab=shipped{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}{{if .PersonID}}&amp;person={{.PersonID}}{{end}}">Shipped</a>
+  <a href="/tasks?tab=all{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}{{if .PersonID}}&amp;person={{.PersonID}}{{end}}">All</a>
+  <a href="/board{{if or .ProjectID .PersonID}}?{{if .ProjectID}}project={{.ProjectID}}{{end}}{{if and .ProjectID .PersonID}}&amp;{{end}}{{if .PersonID}}person={{.PersonID}}{{end}}{{end}}" aria-current="page">UpBoard <kbd class="key-hint js-only">3</kbd></a>
+</nav>
+
 <div class="board">
   {{range .Columns}}<section class="column" data-status="{{.Status}}" aria-label="{{status .Status}}">
     <h2 class="column-head"><span>{{status .Status}}{{if eq .Status "done"}} · 14 days{{end}}</span><span class="muted">{{len .Tasks}}{{if .More}}+{{end}}</span></h2>

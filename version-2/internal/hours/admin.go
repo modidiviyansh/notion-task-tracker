@@ -145,9 +145,13 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, u *core.User, s
 			case s.SubmittedAt != r.PostFormValue("submitted_at"):
 				return refusal("That week was submitted again. Look at it once more.")
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE timesheets SET status = ?, note = ?, decided_by = ?, decided_at = ?
-				WHERE user_id = ? AND week_start = ?`, status, note, u.ID, core.Stamp(h.app.Now()), user, week)
-			return err
+			if _, err := tx.ExecContext(ctx, `UPDATE timesheets SET status = ?, note = ?, decided_by = ?, decided_at = ?
+				WHERE user_id = ? AND week_start = ?`, status, note, u.ID, core.Stamp(h.app.Now()), user, week); err != nil {
+				return err
+			}
+			return h.app.Notify(ctx, tx, core.InboxItem{
+				UserID: user, ActorID: u.ID, Kind: "hours_" + status, WeekStart: week, WeekUser: user,
+			})
 		})
 	}
 	var no refusal

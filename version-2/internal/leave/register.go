@@ -258,10 +258,20 @@ func (h *handler) request(w http.ResponseWriter, r *http.Request, u *core.User) 
 			if clashes > 0 {
 				return refusal("You already have leave pending or approved on some of those days.")
 			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO leave_requests (user_id, kind, start_date, end_date, half_day, reason, created_at)
+			res, err := tx.ExecContext(ctx, `INSERT INTO leave_requests (user_id, kind, start_date, end_date, half_day, reason, created_at)
 				VALUES (?,?,?,?,?,?,?)`, u.ID, l.Kind, l.Start, l.End, l.Half, l.Reason, core.Stamp(h.app.Now()))
-			return err
+			if err != nil {
+				return err
+			}
+			leaveID, err := res.LastInsertId()
+			if err != nil {
+				return err
+			}
+			return h.app.NotifyDeciders(ctx, tx, u.ID, core.InboxItem{Kind: "leave_asked", LeaveID: leaveID})
 		})
+	}
+	if err == nil {
+		h.app.Chat(context.WithoutCancel(ctx), h.chatText(u.Name, l.Start, l.End))
 	}
 	var no refusal
 	if errors.As(err, &no) { // show the form again, still filled in
@@ -272,6 +282,16 @@ func (h *handler) request(w http.ResponseWriter, r *http.Request, u *core.User) 
 		return
 	}
 	h.done(w, r, u, "/leave", "Request sent. It is waiting for approval.", err)
+}
+
+// chatText formats a new leave request for Google Chat: name and dates only,
+// never the reason or kind.
+func (h *handler) chatText(name, start, end string) string {
+	dates := core.FormatDate(start, h.app.Now())
+	if end != "" && end != start {
+		dates += " to " + core.FormatDate(end, h.app.Now())
+	}
+	return "*Leave request:* " + core.ChatEscape(name) + ", " + dates + "\n" + h.app.Config.BaseURL + "/leave/approvals"
 }
 
 func pathID(r *http.Request) int64 {
@@ -331,9 +351,10 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, u *core.User, s
 	if err == nil {
 		err = h.app.Tx(ctx, func(tx *sql.Tx) error {
 			var old string
+			var ownerID int64
 			may, args := core.Decides(u, "p")
-			err := tx.QueryRowContext(ctx, `SELECT l.status FROM leave_requests l JOIN users p ON p.id = l.user_id
-				WHERE l.id = ? AND `+may, append([]any{id}, args...)...).Scan(&old)
+			err := tx.QueryRowContext(ctx, `SELECT l.status, l.user_id FROM leave_requests l JOIN users p ON p.id = l.user_id
+				WHERE l.id = ? AND `+may, append([]any{id}, args...)...).Scan(&old, &ownerID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return errNotFound
 			}
@@ -343,9 +364,11 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, u *core.User, s
 			if old != "pending" {
 				return refusal("That request is no longer pending.")
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE leave_requests SET status = ?, decided_by = ?, decided_note = ?, decided_at = ?
-				WHERE id = ?`, status, u.ID, note, core.Stamp(h.app.Now()), id)
-			return err
+			if _, err := tx.ExecContext(ctx, `UPDATE leave_requests SET status = ?, decided_by = ?, decided_note = ?, decided_at = ?
+				WHERE id = ?`, status, u.ID, note, core.Stamp(h.app.Now()), id); err != nil {
+				return err
+			}
+			return h.app.Notify(ctx, tx, core.InboxItem{UserID: ownerID, ActorID: u.ID, Kind: "leave_" + status, LeaveID: id})
 		})
 	}
 	back := "/leave/approvals"

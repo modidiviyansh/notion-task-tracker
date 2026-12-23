@@ -347,6 +347,11 @@
     var x = window.scrollX, y = window.scrollY;
     var lefts = Array.from(main.querySelectorAll(sideways), function (box) { return box.scrollLeft; });
     main.replaceWith(document.adoptNode(fresh));
+    if (document.querySelector && page.querySelector) {
+      var bell = document.querySelector(".toolbar .bell");
+      var freshBell = page.querySelector(".toolbar .bell");
+      if (bell && freshBell) bell.replaceWith(document.adoptNode(freshBell));
+    }
     fresh.querySelectorAll(sideways).forEach(function (box, i) { box.scrollLeft = lefts[i] || 0; });
     // A message is at the top, and must not stay hidden above where the page was.
     var news = fresh.querySelector(":scope > .flash:not([data-undo])");

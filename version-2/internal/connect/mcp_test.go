@@ -482,4 +482,37 @@ func TestOfficialClientEndToEnd(t *testing.T) {
 	if h.count(`SELECT count(*) FROM tasks WHERE source = 'claude' AND created_by = ?`, h.Member.ID) != 1 {
 		t.Error("the task is not there")
 	}
+
+	// Assigning another person via Claude add_task / add_subtask notifies them (and Chat if P1);
+	// retries within 60s do not duplicate.
+	adminToken := h.connect(h.Admin).access
+	p1 := 1
+	h.ok(adminToken, "add_task", map[string]any{
+		"title":     "Urgent via Claude",
+		"priority":  p1,
+		"assignees": []string{h.Member.Name},
+	})
+	h.ok(adminToken, "add_task", map[string]any{
+		"title":     "Urgent via Claude",
+		"priority":  p1,
+		"assignees": []string{h.Member.Name},
+	})
+	if got := h.count(`SELECT count(*) FROM inbox WHERE user_id = ? AND kind = 'task_assigned'`, h.Member.ID); got != 1 {
+		t.Errorf("claude add_task inbox = %d, want 1", got)
+	}
+	if len(h.Chats()) != 1 {
+		t.Errorf("claude add_task chats = %v", h.Chats())
+	}
+	var tid int64
+	if err := h.RDB.QueryRow(`SELECT id FROM tasks WHERE title = 'Urgent via Claude'`).Scan(&tid); err != nil {
+		t.Fatal(err)
+	}
+	h.ok(adminToken, "add_subtask", map[string]any{
+		"parent":    core.Key(tid),
+		"title":     "Subtask via Claude",
+		"assignees": []string{h.Other.Name},
+	})
+	if got := h.count(`SELECT count(*) FROM inbox WHERE user_id = ? AND kind = 'task_assigned'`, h.Other.ID); got != 1 {
+		t.Errorf("claude add_subtask inbox = %d, want 1", got)
+	}
 }

@@ -141,7 +141,20 @@ p { margin: 0 0 .75em; }
   position: sticky; top: 0; z-index: 10; display: flex; gap: 10px; align-items: center;
   padding: 10px clamp(14px, 3vw, 32px); background: var(--bg); border-bottom: 1px solid var(--line);
 }
-.search { position: relative; flex: 1; max-width: 420px; margin: 0 auto 0 0; }
+.search { position: relative; flex: 1; min-width: 0; max-width: 420px; margin: 0 auto 0 0; }
+.bell {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  flex: none; min-width: 34px; height: 34px; padding: 0 9px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text);
+  text-decoration: none; font: 600 12px var(--f-mono);
+  transition: border-color .15s var(--ease), background .15s var(--ease);
+}
+.bell:hover { border-color: var(--text); }
+.bell[aria-current="page"] { border-color: var(--accent); background: var(--surface-2); }
+.bell-count {
+  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 999px; background: var(--gold); color: var(--ink); font: 700 11px/1 var(--f-mono);
+}
 .search input { border-radius: 999px; padding-left: 16px; padding-right: 68px; }
 .search-kbd {
   position: absolute; right: 7px; top: 50%; transform: translateY(-50%);
@@ -166,6 +179,7 @@ main { padding: 24px clamp(14px, 3vw, 32px) 56px; max-width: 1240px; }
   main { padding-top: 18px; padding-bottom: 84px; }
   body:has(.flash[data-undo]) main { padding-bottom: 140px; }
   .flash[data-undo] { bottom: 72px; }
+  .toolbar { gap: 8px; }
   .search input { padding-right: 12px; }
   .search-kbd, .toolbar kbd, .key-hint, .search-hint { display: none; }
   .bottom-bar {

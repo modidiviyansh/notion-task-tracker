@@ -229,3 +229,54 @@ func TestRequestRules(t *testing.T) {
 		t.Error("half day is not shown")
 	}
 }
+
+func TestLeaveInboxAndChat(t *testing.T) {
+	e := setup(t)
+	mgr := e.AddManager("Sam Manager", "sam@example.com")
+	otherMgr := e.AddManager("Rita Manager", "rita@example.com")
+
+	countInbox := func(uid int64, kind string) int {
+		var n int
+		if err := e.RDB.QueryRow(`SELECT count(*) FROM inbox WHERE user_id = ? AND kind = ?`, uid, kind).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Member requests leave -> Admin and both managers get leave_asked; Member does not.
+	// Google Chat gets name + dates, NEVER kind ('sick') or reason.
+	path := e.ask(e.Member, "2026-02-02", "2026-02-04", "secret-medical-reason")
+	if countInbox(e.Admin.ID, "leave_asked") != 1 || countInbox(mgr.ID, "leave_asked") != 1 ||
+		countInbox(otherMgr.ID, "leave_asked") != 1 || countInbox(e.Member.ID, "leave_asked") != 0 {
+		t.Fatalf("member request notifications wrong: admin=%d mgr=%d self=%d",
+			countInbox(e.Admin.ID, "leave_asked"), countInbox(mgr.ID, "leave_asked"), countInbox(e.Member.ID, "leave_asked"))
+	}
+	chats := e.Chats()
+	if len(chats) != 1 || !strings.Contains(chats[0], "Mira Member") || !strings.Contains(chats[0], "2 Feb to 4 Feb") ||
+		strings.Contains(chats[0], "secret-medical-reason") || strings.Contains(strings.ToLower(chats[0]), "sick") {
+		t.Errorf("chat = %v", chats)
+	}
+
+	// Overlapping request is refused & rolled back: no new inbox or Chat.
+	e.refused(e.Member, form("2026-02-03", "", "overlap"))
+	if countInbox(e.Admin.ID, "leave_asked") != 1 || len(e.Chats()) != 1 {
+		t.Fatal("refused leave request created notification or chat")
+	}
+
+	// Manager approves Member's leave -> Member gets leave_approved; manager does not.
+	e.post(mgr, path+"/approve", nil, "ok")
+	if countInbox(e.Member.ID, "leave_approved") != 1 || countInbox(mgr.ID, "leave_approved") != 0 {
+		t.Fatal("leave approve notification wrong")
+	}
+
+	// Manager requests leave -> ONLY Admin gets leave_asked (not otherMgr, not self).
+	mgrPath := e.ask(mgr, "2026-02-10", "", "break")
+	if countInbox(e.Admin.ID, "leave_asked") != 2 || countInbox(otherMgr.ID, "leave_asked") != 1 || countInbox(mgr.ID, "leave_asked") != 1 {
+		t.Fatal("manager leave request notified non-decider")
+	}
+	// Admin rejects Manager's leave -> Manager gets leave_rejected.
+	e.post(e.Admin, mgrPath+"/reject", nil, "ok")
+	if countInbox(mgr.ID, "leave_rejected") != 1 {
+		t.Fatal("manager did not receive leave_rejected")
+	}
+}

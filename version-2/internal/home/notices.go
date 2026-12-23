@@ -132,9 +132,19 @@ func (h *handler) addNotice(w http.ResponseWriter, r *http.Request, u *core.User
 		return
 	}
 	now := core.Stamp(h.app.Now())
-	if _, err := h.app.DB.ExecContext(r.Context(), `INSERT INTO notices
-			(title, body, pinned, expires_on, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?)`,
-		f.Title, f.Body, f.Pinned, nullDay(f.Expires), u.ID, now, now); err != nil {
+	if err := h.app.Tx(r.Context(), func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(r.Context(), `INSERT INTO notices
+				(title, body, pinned, expires_on, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?)`,
+			f.Title, f.Body, f.Pinned, nullDay(f.Expires), u.ID, now, now)
+		if err != nil {
+			return err
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		return h.app.NotifyActive(r.Context(), tx, u.ID, core.InboxItem{Kind: "notice", NoticeID: id})
+	}); err != nil {
 		h.app.ServerError(w, r, err)
 		return
 	}

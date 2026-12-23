@@ -52,7 +52,7 @@ func TestUpgradeKeepsData(t *testing.T) {
 			t.Fatal(err)
 		}
 		for query, want := range map[string]string{
-			`PRAGMA user_version`:                           "2",
+			`PRAGMA user_version`:                           "3",
 			`PRAGMA integrity_check`:                        "ok",
 			`SELECT count(*) FROM pragma_foreign_key_check`: "0",
 			`SELECT group_concat(name || ' ' || role || ' ' || active || ' ' || is_manager, ', ' ORDER BY id) FROM users`:                     "Asha Admin admin 1 0, Mira Member member 0 0",
@@ -71,6 +71,84 @@ func TestUpgradeKeepsData(t *testing.T) {
 		}
 		if _, err := app.DB.Exec(`UPDATE users SET is_manager = 2`); err == nil {
 			t.Error("is_manager accepted 2")
+		}
+		app.Close()
+	}
+}
+
+// A populated version-2 database opens with this code, keeps every row, and
+// gains the inbox table.
+func TestUpgradeFromV2KeepsData(t *testing.T) {
+	dir := t.TempDir()
+	first, err := os.ReadFile("migrations/0001_init.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.ReadFile("migrations/0002_team_and_day.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, "updesk.db")+"?_pragma=foreign_keys(ON)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const at = "'2026-12-20T04:30:00Z'"
+	for _, q := range []string{
+		string(first),
+		string(second),
+		`PRAGMA user_version = 2`,
+		`INSERT INTO users (id, email, name, role, active, is_manager, created_at) VALUES
+			(1, 'admin@example.com', 'Asha Admin', 'admin', 1, 0, ` + at + `),
+			(2, 'sam@example.com', 'Sam Lead', 'member', 1, 1, ` + at + `),
+			(3, 'mira@example.com', 'Mira Member', 'member', 1, 0, ` + at + `)`,
+		`INSERT INTO projects (id, name, slug, created_at) VALUES (1, 'Web Site', 'web-site', ` + at + `)`,
+		`INSERT INTO tasks (id, project_id, title, body, status, priority, due_date, created_by, updated_by, created_at, updated_at, reopened_from)
+			VALUES (7, 1, 'Order the banners', 'for the stall', 'doing', 1, '2026-12-24', 1, 2, ` + at + `, ` + at + `, ` + at + `)`,
+		`INSERT INTO task_assignees (task_id, user_id) VALUES (7, 3)`,
+		`INSERT INTO day_plan (user_id, task_id, day) VALUES (3, 7, '2026-12-23')`,
+		`INSERT INTO comments (id, task_id, user_id, body, created_at) VALUES (1, 7, 2, 'Check sizes', ` + at + `)`,
+		`INSERT INTO time_entries (user_id, task_id, day, minutes, created_at) VALUES (3, 7, '2026-12-21', 90, ` + at + `)`,
+		`INSERT INTO timesheets (user_id, week_start, status, submitted_at) VALUES (3, '2026-12-21', 'submitted', ` + at + `)`,
+		`INSERT INTO leave_requests (id, user_id, kind, start_date, end_date, reason, created_at)
+			VALUES (4, 3, 'casual', '2026-12-28', '2026-12-29', 'family', ` + at + `)`,
+		`INSERT INTO notices (id, title, body, pinned, created_by, created_at, updated_at)
+			VALUES (2, 'Holiday', 'Office closed', 1, 1, ` + at + `, ` + at + `)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := core.Config{BaseURL: coretest.BaseURL, DataDir: dir, Port: "0"}
+	for range 2 {
+		app, err := core.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for query, want := range map[string]string{
+			`PRAGMA user_version`:                           "3",
+			`PRAGMA integrity_check`:                        "ok",
+			`SELECT count(*) FROM pragma_foreign_key_check`: "0",
+			`SELECT group_concat(name || ' ' || role || ' ' || is_manager, ', ' ORDER BY id) FROM users`:       "Asha Admin admin 0, Sam Lead member 1, Mira Member member 0",
+			`SELECT title || ' ' || status || ' ' || priority || ' ' || reopened_from FROM tasks WHERE id = 7`: "Order the banners doing 1 2026-12-20T04:30:00Z",
+			`SELECT user_id || ':' || task_id || ':' || day FROM day_plan`:                                     "3:7:2026-12-23",
+			`SELECT body FROM comments WHERE id = 1`:                                                           "Check sizes",
+			`SELECT sum(minutes) FROM time_entries`:                                                            "90",
+			`SELECT status FROM timesheets`:                                                                    "submitted",
+			`SELECT kind || ' ' || reason || ' ' || status FROM leave_requests WHERE id = 4`:                   "casual family pending",
+			`SELECT title FROM notices WHERE id = 2`:                                                           "Holiday",
+			`SELECT count(*) FROM inbox`:                                                                       "0",
+		} {
+			var got string
+			if err := app.RDB.QueryRow(query).Scan(&got); err != nil || got != want {
+				t.Errorf("%s = %q %v, want %q", query, got, err, want)
+			}
+		}
+		if _, err := app.DB.Exec(`INSERT INTO inbox (user_id, actor_id, kind, task_id, created_at) VALUES (3, 1, 'bad_kind', 7, ?)`, core.Stamp(app.Now())); err == nil {
+			t.Error("inbox accepted bad_kind")
 		}
 		app.Close()
 	}

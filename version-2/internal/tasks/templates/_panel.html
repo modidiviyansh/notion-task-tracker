@@ -22,68 +22,134 @@
     <button class="btn btn-sm no-js">Save</button>
   </form>
 
-  {{if .Task.Delivery}}<div class="row">
-    <span class="pill {{deliveryclass .Task}}">{{.Task.Delivery}}</span>
-  </div>{{end}}
+  <div class="kv-list">
+    <div class="kv-row">
+      <span class="kv-label">Owner</span>
+      {{if gt (len .Task.Assignees) 1}}
+      <details class="kv-edit panel-owners">
+        <summary class="kv-val">{{template "task-who-avatars" .Task}} {{len .Task.Assignees}} owners</summary>
+        <form class="kv-form" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
+          <input type="hidden" name="field" value="assignees">
+          <input type="hidden" name="was_assignees" value="{{.Was.Assignees}}">
+          <input type="hidden" name="next" value="{{$next}}">
+          <div class="people">{{range .People}}<label><input type="checkbox" name="assignee" value="{{.ID}}"{{if .On}} checked{{end}}> {{.Name}}</label>{{end}}</div>
+        </form>
+      </details>
+      {{else}}
+      <details class="kv-edit">
+        <summary class="kv-val">{{if .Task.Assignees}}{{template "avatar" (index .Task.Assignees 0).Name}} {{(index .Task.Assignees 0).Name}}{{else}}<span class="muted">No owner</span>{{end}}</summary>
+        <form class="kv-form" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
+          <input type="hidden" name="field" value="assignee">
+          <input type="hidden" name="next" value="{{$next}}">
+          <select name="value" aria-label="Owner"><option value="0">No owner</option>{{$owner := .Owner}}{{range .People}}<option value="{{.ID}}"{{if eq .ID $owner}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+          <button class="btn btn-sm no-js">Save</button>
+        </form>
+      </details>
+      {{end}}
+    </div>
 
-  <div class="panel-fields">
-    <form class="field" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
-      <span>Status</span>
-      <input type="hidden" name="field" value="status">
-      <input type="hidden" name="next" value="{{$next}}">
-      <select name="value" aria-label="Status">{{$status := .Task.Status}}{{range statuses}}<option value="{{.}}"{{if eq . $status}} selected{{end}}>{{status .}}</option>{{end}}</select>
-    </form>
+    <div class="kv-row">
+      <span class="kv-label">Due</span>
+      <details class="kv-edit">
+        <summary class="kv-val">{{if .Task.Overdue}}<span class="late">{{weekday .Task.DueDate}} &middot; {{late .Task.DaysLate}}</span>{{else if .Task.DueDate}}{{weekday .Task.DueDate}}{{else}}<span class="muted">No due date</span>{{end}}</summary>
+        <form class="kv-form" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
+          <input type="hidden" name="field" value="due">
+          <input type="hidden" name="next" value="{{$next}}">
+          <input type="date" name="value" value="{{.Task.DueDate}}"{{if .Task.Overdue}} class="is-late"{{end}} aria-label="Due date">
+          <button class="btn btn-sm no-js">Save</button>
+        </form>
+      </details>
+    </div>
 
-    <form class="field" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
-      <span>Priority</span>
-      <input type="hidden" name="field" value="priority">
-      <input type="hidden" name="next" value="{{$next}}">
-      <select name="value"{{if eq .Task.Priority 1}} class="is-urgent"{{end}} aria-label="Priority"><option value="0">None</option>{{$priority := .Task.Priority}}{{range priorities}}<option value="{{.}}"{{if eq . $priority}} selected{{end}}>{{priority .}}</option>{{end}}</select>
-    </form>
+    <div class="kv-row">
+      <span class="kv-label">Priority</span>
+      <details class="kv-edit">
+        <summary class="kv-val">{{if .Task.Priority}}{{if eq .Task.Priority 1}}<span class="dot-urgent"></span> {{end}}{{priority .Task.Priority}}{{else}}<span class="muted">None</span>{{end}}</summary>
+        <form class="kv-form" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
+          <input type="hidden" name="field" value="priority">
+          <input type="hidden" name="next" value="{{$next}}">
+          <select name="value"{{if eq .Task.Priority 1}} class="is-urgent"{{end}} aria-label="Priority"><option value="0">None</option>{{$priority := .Task.Priority}}{{range priorities}}<option value="{{.}}"{{if eq . $priority}} selected{{end}}>{{priority .}}</option>{{end}}</select>
+          <button class="btn btn-sm no-js">Save</button>
+        </form>
+      </details>
+    </div>
 
-    {{if gt (len .Task.Assignees) 1}}
-    <details class="field panel-owners">
-      <summary>Owners ({{len .Task.Assignees}})</summary>
-      <form method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
-        <input type="hidden" name="field" value="assignees">
-        <input type="hidden" name="was_assignees" value="{{.Was.Assignees}}">
-        <input type="hidden" name="next" value="{{$next}}">
-        <div class="people">{{range .People}}<label><input type="checkbox" name="assignee" value="{{.ID}}"{{if .On}} checked{{end}}> {{.Name}}</label>{{end}}</div>
-      </form>
-    </details>
-    {{else}}
-    <form class="field" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
-      <span>Owner</span>
-      <input type="hidden" name="field" value="assignee">
-      <input type="hidden" name="next" value="{{$next}}">
-      <select name="value" aria-label="Owner"><option value="0">No owner</option>{{$owner := .Owner}}{{range .People}}<option value="{{.ID}}"{{if eq .ID $owner}} selected{{end}}>{{.Name}}</option>{{end}}</select>
-    </form>
+    <div class="kv-row">
+      <span class="kv-label">Status</span>
+      <details class="kv-edit">
+        <summary class="kv-val">{{status .Task.Status}}</summary>
+        <form class="kv-form" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
+          <input type="hidden" name="field" value="status">
+          <input type="hidden" name="next" value="{{$next}}">
+          <select name="value" aria-label="Status">{{$status := .Task.Status}}{{range statuses}}<option value="{{.}}"{{if eq . $status}} selected{{end}}>{{status .}}</option>{{end}}</select>
+          <button class="btn btn-sm no-js">Save</button>
+        </form>
+      </details>
+    </div>
+
+    <div class="kv-row">
+      <span class="kv-label">Project</span>
+      <details class="kv-edit">
+        <summary class="kv-val">{{if .Task.ProjectName}}{{.Task.ProjectName}}{{else}}<span class="muted">{{if .Task.ParentID}}Same as the parent{{else}}No project{{end}}</span>{{end}}</summary>
+        <form class="kv-form" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
+          <input type="hidden" name="field" value="project">
+          <input type="hidden" name="next" value="{{$next}}">
+          <select name="value" aria-label="Project"><option value="0">{{if .Task.ParentID}}Same as the parent{{else}}No project{{end}}</option>{{$proj := .Task.ProjectID}}{{range .Projects}}<option value="{{.ID}}"{{if eq .ID $proj}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+          <button class="btn btn-sm no-js">Save</button>
+        </form>
+      </details>
+    </div>
+
+    {{if not .Task.ParentID}}
+    <div class="kv-row">
+      <span class="kv-label">Repeats</span>
+      <details class="kv-edit">
+        <summary class="kv-val">{{if .Task.Repeat}}{{repeatlabel .Task.Repeat}}{{else}}<span class="muted">Never</span>{{end}}</summary>
+        <form class="kv-form" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
+          <input type="hidden" name="field" value="repeat">
+          <input type="hidden" name="next" value="{{$next}}">
+          <select name="value" aria-label="Repeats"><option value="">Never</option>{{$rep := .Task.Repeat}}{{range repeats}}<option value="{{.}}"{{if eq . $rep}} selected{{end}}>{{repeatlabel .}}</option>{{end}}</select>
+          <button class="btn btn-sm no-js">Save</button>
+        </form>
+      </details>
+    </div>
     {{end}}
-
-    <form class="field" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
-      <span>Due date</span>
-      <input type="hidden" name="field" value="due">
-      <input type="hidden" name="next" value="{{$next}}">
-      <input type="date" name="value" value="{{.Task.DueDate}}"{{if .Task.Overdue}} class="is-late"{{end}} aria-label="Due date">
-    </form>
-
-    <form class="field" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
-      <span>Project</span>
-      <input type="hidden" name="field" value="project">
-      <input type="hidden" name="next" value="{{$next}}">
-      <select name="value" aria-label="Project"><option value="0">{{if .Task.ParentID}}Same as the parent{{else}}No project{{end}}</option>{{$proj := .Task.ProjectID}}{{range .Projects}}<option value="{{.ID}}"{{if eq .ID $proj}} selected{{end}}>{{.Name}}</option>{{end}}</select>
-    </form>
   </div>
 
+  {{if not .Task.ParentID}}
+  <section class="panel-section" id="panel-subtasks">
+    <div class="row between"><h2 class="panel-heading">Subtasks{{if .Task.Subtasks}} &middot; {{.Task.SubtasksDone}} of {{.Task.Subtasks}}{{end}}</h2></div>
+    {{if .Task.Subtasks}}<span class="progress" role="progressbar" aria-label="Subtasks done" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{.Percent}}"><span style="width:{{.Percent}}%"></span></span>{{end}}
+    {{if .Subtasks}}<ul class="list">
+      {{range .Subtasks}}<li class="list-row sub{{if not .Open}} is-done{{end}}">
+        <form method="post" action="/tasks/{{.ID}}/status" data-quick>
+          <input type="hidden" name="next" value="{{$next}}">
+          <input type="hidden" name="status" value="{{if eq .Status "done"}}todo{{else}}done{{end}}">
+          <button class="tick" aria-pressed="{{if eq .Status "done"}}true{{else}}false{{end}}" aria-label="{{if eq .Status "done"}}Reopen{{else}}Mark done{{end}}: {{.Title}}" title="{{if eq .Status "done"}}Reopen{{else}}Mark done{{end}}"></button>
+        </form>
+        <a class="grow trow-title" href="/tasks/{{.ID}}">{{.Title}}</a>
+        {{template "priority" .Priority}}
+        <span>{{template "task-due" .}}</span>
+        {{template "task-who" .}}
+      </li>{{end}}
+    </ul>{{end}}
+    <form class="row add-sub" method="post" action="/tasks/{{.Task.ID}}/subtasks" data-quick>
+      <input type="hidden" name="next" value="{{$next}}">
+      <textarea class="grow sub-input" name="text" rows="1" required maxlength="10000" autocomplete="off" placeholder="+ Add subtask, or paste a list" aria-label="New subtask"></textarea>
+      <button class="btn btn-sm">Add</button>
+    </form>
+  </section>
+  {{end}}
+
   <section class="panel-section">
-    <div class="row between"><h2 class="panel-heading">Description</h2><span class="hint">Click to edit</span></div>
+    <div class="row between"><h2 class="panel-heading">Notes</h2><span class="hint">Click to edit</span></div>
     <form class="panel-desc" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
       <input type="hidden" name="field" value="body">
       <input type="hidden" name="was_body" value="{{.Was.Body}}">
       <input type="hidden" name="next" value="{{$next}}">
-      <div class="panel-desc-view prose" tabindex="0" role="button" aria-label="Edit description">{{if .Task.Body}}{{markdown .Task.Body}}{{else}}<p class="muted">Add a description…</p>{{end}}</div>
+      <div class="panel-desc-view prose" tabindex="0" role="button" aria-label="Edit description">{{if .Task.Body}}{{markdown .Task.Body}}{{else}}<p class="muted">Add notes…</p>{{end}}</div>
       <div class="panel-desc-edit" hidden>
-        <textarea name="value" rows="8" aria-label="Description">
+        <textarea name="value" rows="6" aria-label="Description">
 {{.Form.Body}}</textarea>
         <div class="row end panel-desc-actions">
           <button type="button" class="btn btn-sm btn-ghost" data-desc-cancel>Cancel</button>
@@ -93,35 +159,8 @@
     </form>
   </section>
 
-  {{if not .Task.ParentID}}
-  <section class="panel-section" id="panel-subtasks">
-    <div class="row between"><h2 class="panel-heading">Subtasks</h2>{{if .Task.Subtasks}}<span class="mono muted">{{.Task.SubtasksDone}} of {{.Task.Subtasks}} done</span>{{end}}</div>
-    {{if .Task.Subtasks}}<div class="bar-track" role="progressbar" aria-label="Subtasks done" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{.Percent}}"><span class="bar-fill" style="width:{{.Percent}}%"></span></div>{{end}}
-    {{if .Subtasks}}<ul class="list">
-      {{range .Subtasks}}<li class="list-row sub{{if not .Open}} is-done{{end}}">
-        <form method="post" action="/tasks/{{.ID}}/status" data-quick>
-          <input type="hidden" name="next" value="{{$next}}">
-          <input type="hidden" name="status" value="{{if eq .Status "done"}}todo{{else}}done{{end}}">
-          <button class="tick{{if eq .Status "done"}} is-on{{end}}" aria-label="{{if eq .Status "done"}}Reopen{{else}}Mark done{{end}}: {{.Title}}" title="{{if eq .Status "done"}}Reopen{{else}}Mark done{{end}}"></button>
-        </form>
-        <span class="key">{{.Key}}</span>
-        <a class="grow trow-title" href="/tasks/{{.ID}}">{{.Title}}</a>
-        {{template "priority" .Priority}}
-        {{if ne .Status "todo"}}{{template "status" .Status}}{{end}}
-        <span>{{template "task-due" .}}</span>
-        {{template "task-who" .}}
-      </li>{{end}}
-    </ul>{{end}}
-    <form class="row add-sub" method="post" action="/tasks/{{.Task.ID}}/subtasks" data-quick>
-      <input type="hidden" name="next" value="{{$next}}">
-      <textarea class="grow sub-input" name="text" rows="1" required maxlength="10000" autocomplete="off" placeholder="Add a subtask (paste lines for several)" aria-label="New subtask"></textarea>
-      <button class="btn btn-sm">Add</button>
-    </form>
-  </section>
-  {{end}}
-
   <section class="panel-section" id="panel-comments">
-    <h2 class="panel-heading">Comments</h2>
+    <h2 class="panel-heading">Updates</h2>
     {{if .Older}}<p><a href="{{.Older}}">Older comments</a></p>{{end}}
     {{range .Comments}}<article class="comment">
       {{template "avatar" .Author}}
@@ -129,11 +168,11 @@
         <p class="comment-meta"><strong>{{.Author}}</strong> <span class="mono muted">{{datetime .CreatedAt}}</span></p>
         <div class="prose">{{markdown .Body}}</div>
       </div>
-    </article>{{else}}<p class="muted">No comments yet.</p>{{end}}
+    </article>{{else}}<p class="muted">No updates yet.</p>{{end}}
     {{if .Newer}}<p><a href="{{.Newer}}">Newer comments</a></p>{{end}}
     <form class="stack" method="post" action="/tasks/{{.Task.ID}}/comments" data-quick>
       <input type="hidden" name="next" value="{{$next}}">
-      <textarea class="comment-box" name="body" required maxlength="10000" rows="2" placeholder="What's the update?" aria-label="New comment"></textarea>
+      <textarea class="comment-box" name="body" required maxlength="10000" rows="2" placeholder="Write an update…" aria-label="New comment"></textarea>
       <div class="row end"><button class="btn btn-sm">Comment</button></div>
     </form>
   </section>
@@ -157,5 +196,18 @@
       </li>{{end}}
     </ul>{{if .MoreHours}}<p class="hint">Showing the latest entries. See UpHours for the rest.</p>{{end}}{{end}}
   </section>
+
+  {{if .User.IsLead}}
+  <section class="panel-section">
+    <details class="save-template">
+      <summary class="btn btn-sm">Save as template</summary>
+      <form class="row save-template-form" method="post" action="/templates" data-guard>
+        <input type="hidden" name="task" value="{{.Task.ID}}">
+        <input type="text" name="name" required maxlength="200" autocomplete="off" placeholder="Template name" aria-label="Template name">
+        <button class="btn btn-sm btn-primary">Save</button>
+      </form>
+    </details>
+  </section>
+  {{end}}
 </div>
 {{end}}

@@ -3,43 +3,106 @@
 {{define "content"}}
 {{with .Data}}
 <header class="page-head">
-  <div><p class="kicker">UpBoard</p><h1>Move it <em>up.</em></h1></div>
-  <form class="toolbar-row" method="get" action="/board">
-    <select name="project" data-autosubmit aria-label="Project">
-      <option value="">All projects</option>
-      {{range .Projects}}<option value="{{.ID}}"{{if eq .ID $.Data.ProjectID}} selected{{end}}>{{.Name}}</option>{{end}}
-    </select>
-    {{if .People}}<select name="person" data-autosubmit aria-label="Person">
-      <option value="">Everyone</option>
-      {{range .People}}<option value="{{.ID}}"{{if eq .ID $.Data.PersonID}} selected{{end}}>{{.Name}}</option>{{end}}
-    </select>{{end}}
-    <button class="btn btn-sm no-js">Filter</button>
-  </form>
+  <div>
+    <p class="kicker">UpProjects</p>
+    <h1>Up<em>Projects</em></h1>
+    <p>Move tasks across columns.</p>
+  </div>
+  <div class="row">
+    <nav class="seg" aria-label="Views">
+      {{range .Views}}<a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+    </nav>
+    <a class="btn" href="/templates">Templates</a>
+  </div>
 </header>
 
-<nav class="tabs" aria-label="Task views">
-  <a href="/tasks?tab=focus{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}{{if .PersonID}}&amp;person={{.PersonID}}{{end}}">Focus <kbd class="key-hint js-only">1</kbd></a>
-  <a href="/tasks?tab=mine{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}{{if .PersonID}}&amp;person={{.PersonID}}{{end}}">My work <kbd class="key-hint js-only">2</kbd></a>
-  <a href="/tasks?tab=upcoming{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}{{if .PersonID}}&amp;person={{.PersonID}}{{end}}">Upcoming</a>
-  <a href="/tasks?tab=slipping{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}{{if .PersonID}}&amp;person={{.PersonID}}{{end}}">Slipping</a>
-  {{if $.User.IsLead}}<a href="/tasks?tab=unowned{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}">Needs an owner</a>{{end}}
-  <a href="/tasks?tab=shipped{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}{{if .PersonID}}&amp;person={{.PersonID}}{{end}}">Shipped</a>
-  <a href="/tasks?tab=all{{if .ProjectID}}&amp;project={{.ProjectID}}{{end}}{{if .PersonID}}&amp;person={{.PersonID}}{{end}}">All</a>
-  <a href="/board{{if or .ProjectID .PersonID}}?{{if .ProjectID}}project={{.ProjectID}}{{end}}{{if and .ProjectID .PersonID}}&amp;{{end}}{{if .PersonID}}person={{.PersonID}}{{end}}{{end}}" aria-current="page">UpBoard <kbd class="key-hint js-only">3</kbd></a>
-</nav>
+<div class="list-toolbar">
+  <details class="filter-disc">
+    <summary class="btn btn-sm btn-ghost">Filter{{if .FilterCount}} <span class="mono">({{.FilterCount}})</span>{{end}}</summary>
+    <div class="filter-panel card stack">
+      <nav class="filter-views" aria-label="Task filters">
+        {{range .Tabs}}<a class="chip" href="{{.URL}}">{{.Label}}</a>{{end}}
+      </nav>
+      <form class="form-row" method="get" action="/board">
+        <label class="field">Project
+          <select name="project" data-autosubmit aria-label="Project">
+            <option value="">All projects</option>
+            {{range .Projects}}<option value="{{.ID}}"{{if eq .ID $.Data.ProjectID}} selected{{end}}>{{.Name}}</option>{{end}}
+          </select>
+        </label>
+        {{if .People}}<label class="field">Person
+          <select name="person" data-autosubmit aria-label="Person">
+            <option value="">Everyone</option>
+            {{range .People}}<option value="{{.ID}}"{{if eq .ID $.Data.PersonID}} selected{{end}}>{{.Name}}</option>{{end}}
+          </select>
+        </label>{{end}}
+        <button class="btn btn-sm no-js">Filter</button>
+      </form>
+    </div>
+  </details>
+</div>
 
 <div class="board">
   {{range .Columns}}<section class="column" data-status="{{.Status}}" aria-label="{{status .Status}}">
-    <h2 class="column-head"><span>{{status .Status}}{{if eq .Status "done"}} · 14 days{{end}}</span><span class="muted">{{len .Tasks}}{{if .More}}+{{end}}</span></h2>
+    <h2 class="column-head"><span>{{status .Status}}{{if eq .Status "done"}} &middot; 14 days{{end}}</span><span class="muted">{{len .Tasks}}{{if .More}}+{{end}}</span></h2>
     <div class="column-body">
-      {{range .Rows}}<article class="task-card{{if eq .Priority 1}} is-urgent{{end}}">
-        <div class="row between">
-          <span class="row">{{template "task-tick" .}}<span class="key">{{.Key}}</span></span>
-          {{if .Overdue}}<span class="pill pill-bad">{{late .DaysLate}}</span>{{end}}
+      {{range .Rows}}<article class="task-card">
+        <div class="card-top">
+          {{template "task-tick" .}}
+          {{if eq .Priority 1}}<span class="dot-urgent" title="P1 Urgent"></span>{{end}}
+          <a class="card-title" href="/tasks/{{.ID}}" draggable="false">{{.Title}}</a>
         </div>
-        <a href="/tasks/{{.ID}}" draggable="false">{{.Title}}</a>
-        <div class="trow-sub">{{template "task-context" .}}</div>
-        {{template "task-edit" .}}
+        {{if .Subtasks}}<span class="progress" aria-label="{{.SubtasksDone}} of {{.Subtasks}} subtasks done"><span style="width:{{pct .SubtasksDone .Subtasks}}%"></span></span>{{end}}
+        <div class="card-meta">
+          <details class="inline-pop">
+            <summary aria-label="Due date of {{.Key}}">{{if .Overdue}}<span class="late">{{late .DaysLate}}</span>{{else if .DueDate}}<span>{{duelabel .DueDate}}</span>{{else}}<span class="due-ghost">Due</span>{{end}}</summary>
+            <div class="inline-card inline-left">
+              <form method="post" action="/tasks/{{.ID}}/set" data-quick>
+                <input type="hidden" name="field" value="due">
+                <input type="hidden" name="next" value="{{.Here}}">
+                <input type="date" name="value" value="{{.DueDate}}"{{if .Overdue}} class="is-late"{{end}} aria-label="Due date of {{.Key}}">
+                <button class="btn btn-sm no-js">Save</button>
+              </form>
+            </div>
+          </details>
+          {{if .Repeat}}<span class="mono" title="Repeats {{.Repeat}}">&#8635; {{.Repeat}}</span>{{end}}
+          {{if and .ShowProject .ProjectName}}<span>#{{.ProjectSlug}}</span>{{end}}
+          <span class="spacer"></span>
+          <details class="inline-pop">
+            <summary aria-label="Status of {{.Key}}" title="Status: {{status .Status}}"><span class="card-status-trigger">{{status .Status}}</span></summary>
+            <div class="inline-card">
+              <form method="post" action="/tasks/{{.ID}}/status" data-quick>
+                <input type="hidden" name="next" value="{{.Here}}">
+                <select name="status" aria-label="Status of {{.Key}}">{{$status := .Status}}{{range statuses}}<option value="{{.}}"{{if eq . $status}} selected{{end}}>{{status .}}</option>{{end}}</select>
+                <button class="btn btn-sm no-js">Save</button>
+              </form>
+            </div>
+          </details>
+          <details class="inline-pop">
+            <summary aria-label="Priority of {{.Key}}" title="{{if .Priority}}{{priority .Priority}}{{else}}Priority{{end}}">{{if .Priority}}<span class="pri-tag p{{.Priority}}">{{priority .Priority}}</span>{{else}}<span class="pri-ghost">&middot;</span>{{end}}</summary>
+            <div class="inline-card">
+              <form method="post" action="/tasks/{{.ID}}/set" data-quick>
+                <input type="hidden" name="field" value="priority">
+                <input type="hidden" name="next" value="{{.Here}}">
+                <select name="value" aria-label="Priority of {{.Key}}"><option value="0">No priority</option>{{$priority := .Priority}}{{range priorities}}<option value="{{.}}"{{if eq . $priority}} selected{{end}}>{{priority .}}</option>{{end}}</select>
+                <button class="btn btn-sm no-js">Save</button>
+              </form>
+            </div>
+          </details>
+          {{if gt (len .Assignees) 1}}<a class="e-owner row-owner" href="/tasks/{{.ID}}" title="{{range $i, $p := .Assignees}}{{if $i}}, {{end}}{{$p.Name}}{{end}}">{{template "task-who-avatars" .}}<span class="sr-only">several owners</span></a>
+          {{else}}<details class="inline-pop">
+            <summary aria-label="Owner of {{.Key}}" title="{{if .Assignees}}{{(index .Assignees 0).Name}}{{else}}No owner{{end}}">{{if .Assignees}}{{template "avatar" (index .Assignees 0).Name}}{{else}}<span class="avatar avatar-unowned" title="No owner">?</span>{{end}}</summary>
+            <div class="inline-card">
+              <form method="post" action="/tasks/{{.ID}}/set" data-quick>
+                <input type="hidden" name="field" value="assignee">
+                <input type="hidden" name="next" value="{{.Here}}">
+                <select name="value" aria-label="Owner of {{.Key}}"><option value="0">No owner</option>{{$owner := .Owner}}{{range .Owners}}<option value="{{.ID}}"{{if eq .ID $owner}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+                <button class="btn btn-sm no-js">Save</button>
+              </form>
+            </div>
+          </details>{{end}}
+        </div>
+        {{if .ParentID}}<div class="card-parent">in {{if .ParentVisible}}<a href="/tasks/{{.ParentID}}">{{taskkey .ParentID}} {{.ParentTitle}}</a>{{else}}{{taskkey .ParentID}} {{.ParentTitle}}{{end}}</div>{{end}}
       </article>{{end}}
     </div>
     {{if .More}}<a class="column-more" href="{{.MoreURL}}">See all</a>{{end}}

@@ -1,4 +1,5 @@
-// Keyboard shortcuts and board drag and drop. Every page works without this.
+// Keyboard shortcuts, inline disclosures, multi-select bulk bar and board drag and drop.
+// Every page works without this file.
 (function () {
   "use strict";
   var views = { "1": "/tasks?tab=focus", "2": "/tasks?tab=mine", "3": "/board" };
@@ -13,17 +14,41 @@
   }
   document.addEventListener("input", markDirty);
   document.addEventListener("change", markDirty);
-  document.addEventListener("updesk:swap", function () { dirty = false; }); // the typing is gone
+  document.addEventListener("updesk:swap", function () { dirty = false; });
+
+  function closeOpenDisclosures(except) {
+    document.querySelectorAll("details.inline-pop[open], details.filter-disc[open]").forEach(function (d) {
+      if (d !== except) d.open = false;
+    });
+  }
+
+  document.addEventListener("toggle", function (e) {
+    var d = e.target;
+    if (!d || !d.open || !d.matches) return;
+    if (d.matches("details.inline-pop, details.filter-disc")) {
+      closeOpenDisclosures(d);
+    }
+  }, true);
+
+  document.addEventListener("click", function (e) {
+    if (e.target.closest && e.target.closest("details.inline-pop, details.filter-disc")) return;
+    closeOpenDisclosures(null);
+  });
 
   document.addEventListener("keydown", function (e) {
     if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-    // An open dialog, menu or side panel handles its own keys.
     if (document.querySelector("dialog[open]") || document.body.classList.contains("has-panel")) return;
     try {
       if (document.querySelector(":popover-open")) return;
     } catch (err) { /* no popover support */ }
 
     if (e.key === "Escape") {
+      var openPop = document.querySelector("details.inline-pop[open], details.filter-disc[open]");
+      if (openPop) {
+        openPop.open = false;
+        e.preventDefault();
+        return;
+      }
       if (typing(e.target)) {
         e.target.blur();
         return;
@@ -32,7 +57,6 @@
       if (!back || dirty) return;
       e.preventDefault();
       var to = back.getAttribute("href");
-      // Return to the list or board the person came from, filters and all.
       if (document.referrer) {
         var from = new URL(document.referrer);
         if (from.origin === location.origin && (from.pathname === "/tasks" || from.pathname === "/board" || from.pathname === "/")) {
@@ -46,8 +70,37 @@
     }
   });
 
+  function updateBulkBar() {
+    var bar = document.getElementById("bulk-form");
+    var groups = document.querySelector(".task-groups");
+    if (!bar) return;
+    var checked = document.querySelectorAll(".row-select:checked");
+    var n = checked.length;
+    var countEl = bar.querySelector("[data-bulk-count]");
+    if (countEl) countEl.textContent = n + " selected";
+    bar.hidden = n === 0;
+    if (groups) groups.classList.toggle("has-selection", n > 0);
+  }
+
+  document.addEventListener("change", function (e) {
+    if (e.target && e.target.classList && e.target.classList.contains("row-select")) {
+      updateBulkBar();
+    }
+  });
+
+  document.addEventListener("click", function (e) {
+    if (e.target && e.target.closest && e.target.closest("[data-bulk-clear]")) {
+      document.querySelectorAll(".row-select:checked").forEach(function (cb) { cb.checked = false; });
+      updateBulkBar();
+    }
+  });
+
   wire();
-  document.addEventListener("updesk:swap", wire); // a swapped page has a new board
+  updateBulkBar();
+  document.addEventListener("updesk:swap", function () {
+    wire();
+    updateBulkBar();
+  });
 
   // Enter submits the subtask box; Shift+Enter adds another line.
   document.addEventListener("keydown", function (e) {
@@ -82,7 +135,8 @@
       dragged = e.target.closest && e.target.closest(".task-card");
       if (!dragged) return;
       e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", dragged.querySelector(".key").textContent);
+      var key = dragged.querySelector("select[name=status]");
+      e.dataTransfer.setData("text/plain", (key && key.getAttribute("aria-label")) || "task");
       dragged.classList.add("is-dragging");
     });
     board.addEventListener("dragend", function () {

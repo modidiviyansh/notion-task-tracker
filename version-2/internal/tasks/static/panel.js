@@ -528,6 +528,12 @@
         openDesc(e.target.closest(".panel-desc"));
         return;
       }
+      if (e.key === "Escape" && e.target.closest && e.target.closest("details.kv-edit[open]")) {
+        e.target.closest("details.kv-edit[open]").open = false;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.closest && e.target.closest(".panel-desc-edit")) {
         e.preventDefault();
         submitDesc(e.target.closest(".panel-desc"));
@@ -543,9 +549,9 @@
 
     if (typing(e.target)) {
       if (panel && panel.contains(e.target)) {
-        if (e.target.closest(".panel-desc")) {
+        if (e.target.closest && e.target.closest(".panel-desc")) {
           resetDesc(e.target.closest(".panel-desc"));
-        } else if (e.target.closest(".panel-title-form")) {
+        } else if (e.target.closest && e.target.closest(".panel-title-form")) {
           e.target.value = e.target.defaultValue;
         }
         e.target.blur();

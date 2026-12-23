@@ -13,11 +13,15 @@ import (
 )
 
 // set changes one thing about a task from a list: POST /tasks/{id}/set with
-// field (status, priority, due, assignee, assignees, today, title, body or
-// project), value and next, a local path to go back to. The page it returns to
-// offers to undo. Undo also sends from, the value it takes back: a newer one is
-// left alone.
+// field (status, priority, due, assignee, assignees, today, repeat, title, body,
+// project, or bulk), value and next, a local path to go back to. The page it
+// returns to offers to undo. Undo also sends from, the value it takes back: a
+// newer one is left alone.
 func (f *feature) set(w http.ResponseWriter, r *http.Request, u *core.User) {
+	if r.PostFormValue("field") == "bulk" {
+		f.undoBulk(w, r, u)
+		return
+	}
 	f.change(w, r, u, r.PostFormValue("field"), r.PostFormValue("value"))
 }
 
@@ -125,6 +129,13 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 			message = key + " has no due date now."
 		}
 		err = apply(store.Patch{DueDate: &value}, store.Patch{DueDate: &from})
+	case "repeat":
+		was = task.Repeat
+		message = key + " no longer repeats."
+		if value != "" {
+			message = key + " repeats " + strings.ToLower(core.RepeatLabel(value)) + "."
+		}
+		err = apply(store.Patch{Repeat: &value}, store.Patch{Repeat: &from})
 	case "project":
 		n := number(value)
 		if n == 0 && value != "" && value != "0" {
@@ -261,6 +272,145 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
+func (f *feature) bulk(w http.ResponseWriter, r *http.Request, u *core.User) {
+	ctx := r.Context()
+	back := returnTo(r, "/tasks")
+
+	rawIDs := r.PostForm["ids"]
+	ids := make([]int64, 0, len(rawIDs))
+	for _, s := range rawIDs {
+		id := number(s)
+		if id == 0 {
+			f.fail(w, r, u, store.ErrNotFound)
+			return
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		f.done(w, r, u, back, store.InputError("Pick at least one task first."))
+		return
+	}
+
+	var patch store.BulkPatch
+	if v := r.PostFormValue("owner"); v != "" {
+		owner := number(v)
+		if owner == 0 && v != "0" {
+			f.done(w, r, u, back, store.InputError("That person is not on the team."))
+			return
+		}
+		patch.Owner = &owner
+	}
+	if r.PostFormValue("clear_due") == "1" {
+		empty := ""
+		patch.DueDate = &empty
+	} else if v := r.PostFormValue("due"); v != "" {
+		patch.DueDate = &v
+	}
+	if v := r.PostFormValue("priority"); v != "" {
+		p := priorityOf(v)
+		patch.Priority = &p
+	}
+	if v := r.PostFormValue("project"); v != "" {
+		proj := number(v)
+		if proj == 0 && v != "0" {
+			f.done(w, r, u, back, store.InputError("There is no such project."))
+			return
+		}
+		patch.ProjectID = &proj
+	}
+	if v := r.PostFormValue("status"); v != "" {
+		patch.Status = &v
+	}
+
+	if patch.Owner == nil && patch.DueDate == nil && patch.Priority == nil && patch.ProjectID == nil && patch.Status == nil {
+		f.done(w, r, u, back, store.InputError("Choose something to change."))
+		return
+	}
+
+	tasks, err := f.store.TasksByIDs(ctx, u, ids)
+	if err != nil {
+		var in store.InputError
+		if errors.As(err, &in) {
+			f.done(w, r, u, back, err)
+			return
+		}
+		f.fail(w, r, u, err)
+		return
+	}
+
+	if r.PostFormValue("anyway") != "1" {
+		if patch.Status != nil && *patch.Status == "done" && f.askFirstBulk(w, r, u, tasks, back) {
+			return
+		}
+		if patch.Owner != nil && f.askHandOnBulk(w, r, u, tasks, *patch.Owner, back) {
+			return
+		}
+	}
+
+	undos, err := f.store.BulkUpdate(ctx, u, ids, patch)
+	var in store.InputError
+	switch {
+	case errors.As(err, &in):
+		f.done(w, r, u, back, err)
+		return
+	case err != nil:
+		f.fail(w, r, u, err)
+		return
+	}
+	if len(undos) == 0 {
+		http.Redirect(w, r, back, http.StatusSeeOther)
+		return
+	}
+
+	msg := "Updated " + pluralTasks(len(undos)) + "."
+	var firstVisible int64
+	for _, item := range undos {
+		seen, err := store.CanSee(ctx, f.app.RDB, u, item.TaskID)
+		if err != nil {
+			f.fail(w, r, u, err)
+			return
+		}
+		if seen {
+			firstVisible = item.TaskID
+			break
+		}
+	}
+	if firstVisible != 0 {
+		if tok := f.saveBulkUndo(u.ID, undos); tok != "" {
+			f.app.FlashUndo(w, msg, core.Undo{Task: firstVisible, Field: "bulk", Value: tok, From: tok, Next: back})
+		} else {
+			f.app.Flash(w, "ok", msg)
+		}
+	} else {
+		f.app.Flash(w, "ok", "Saved. Those tasks are no longer on your list.")
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+func (f *feature) undoBulk(w http.ResponseWriter, r *http.Request, u *core.User) {
+	back := returnTo(r, "/tasks")
+	tok := r.PostFormValue("value")
+	items, ok := f.takeBulkUndo(u.ID, tok)
+	if !ok {
+		f.done(w, r, u, back, store.ErrChanged)
+		return
+	}
+	undone, err := f.store.BulkUndo(r.Context(), u, items)
+	if err != nil {
+		f.done(w, r, u, back, err)
+		return
+	}
+	f.app.Flash(w, "ok", "Undid changes to "+pluralTasks(undone)+".")
+	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+func pluralTasks(n int) string {
+	if n == 1 {
+		return "1 task"
+	}
+	return strconv.Itoa(n) + " tasks"
+}
+
 // confirmData asks before a change: "yes" sends the form again with anyway=1.
 type confirmData struct {
 	Task           store.Task
@@ -268,6 +418,101 @@ type confirmData struct {
 	To             string       // the new owner's name, when handing on; "" for nobody
 	Action, Cancel string
 	Fields         map[string][]string // what was posted, to send again
+}
+
+type confirmBulkTask struct {
+	Task store.Task
+	Open []store.Task
+}
+
+type confirmBulkData struct {
+	Kind           string // "finish" or "handon"
+	Tasks          []confirmBulkTask
+	To             string
+	Action, Cancel string
+	Fields         map[string][]string
+}
+
+func (f *feature) askFirstBulk(w http.ResponseWriter, r *http.Request, u *core.User, tasks []store.Task, cancel string) bool {
+	var waiting []confirmBulkTask
+	for _, t := range tasks {
+		if t.Status == "done" || t.Subtasks == t.SubtasksDone {
+			continue
+		}
+		subs, err := f.store.Subtasks(r.Context(), u, t.ID)
+		if err != nil {
+			f.fail(w, r, u, err)
+			return true
+		}
+		var open []store.Task
+		for _, s := range subs {
+			if s.Open() {
+				open = append(open, s)
+			}
+		}
+		if len(open) > 0 {
+			waiting = append(waiting, confirmBulkTask{Task: t, Open: open})
+		}
+	}
+	if len(waiting) == 0 {
+		return false
+	}
+	d := confirmBulkData{
+		Kind: "finish", Tasks: waiting,
+		Action: r.URL.Path, Cancel: cancel, Fields: r.PostForm,
+	}
+	f.views.Render(w, r, u, "confirm_bulk.html", core.Page{
+		Title: "Finish tasks?", Nav: "tasks", Data: d, Status: http.StatusConflict,
+	})
+	return true
+}
+
+func (f *feature) askHandOnBulk(w http.ResponseWriter, r *http.Request, u *core.User, tasks []store.Task, owner int64, cancel string) bool {
+	if owner == u.ID {
+		return false
+	}
+	var to string
+	if owner != 0 {
+		person, err := f.store.UserByID(r.Context(), owner)
+		if errors.Is(err, store.ErrNotFound) || err == nil && !person.Active {
+			return false // BulkUpdate will refuse
+		}
+		if err != nil {
+			f.fail(w, r, u, err)
+			return true
+		}
+		to = person.Name
+	}
+	for _, t := range tasks {
+		if len(t.Assignees) > 1 {
+			return false // BulkUpdate will refuse multi-owner task
+		}
+	}
+	var leaving []confirmBulkTask
+	for _, t := range tasks {
+		if !t.AssignedTo(u.ID) {
+			continue
+		}
+		keeps, err := f.store.SeesUnassigned(r.Context(), u, t.ID)
+		if err != nil {
+			f.fail(w, r, u, err)
+			return true
+		}
+		if !keeps {
+			leaving = append(leaving, confirmBulkTask{Task: t})
+		}
+	}
+	if len(leaving) == 0 {
+		return false
+	}
+	d := confirmBulkData{
+		Kind: "handon", Tasks: leaving, To: to,
+		Action: r.URL.Path, Cancel: cancel, Fields: r.PostForm,
+	}
+	f.views.Render(w, r, u, "confirm_bulk.html", core.Page{
+		Title: "Hand tasks on?", Nav: "tasks", Data: d, Status: http.StatusConflict,
+	})
+	return true
 }
 
 // askHandOn stops a change of owner that would hide the task from the person

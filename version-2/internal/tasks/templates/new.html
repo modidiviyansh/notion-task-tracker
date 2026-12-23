@@ -30,7 +30,10 @@
     </label>
   </div>
   {{template "task-people" .People}}
-  <label class="field">Description <textarea name="body" rows="10">
+  {{if not .Parent}}
+  <label class="field">Subtasks, one per line <textarea name="subtasks" rows="3" maxlength="4000">{{.Form.Subtasks}}</textarea></label>
+  {{end}}
+  <label class="field">Notes <textarea name="body" rows="8">
 {{.Form.Body}}</textarea></label>
   <div class="row end">
     <a class="btn btn-ghost" href="{{if .Parent}}/tasks/{{.Parent.ID}}{{else}}/tasks{{end}}" data-back>Cancel</a>

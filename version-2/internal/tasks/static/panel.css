@@ -3,15 +3,15 @@
 .task-panel {
   display: none;
   position: fixed;
-  top: 0;
+  top: var(--top);
   right: 0;
   bottom: 0;
   z-index: 15;
-  width: min(500px, 46vw);
+  width: min(440px, 44vw);
   background: var(--surface);
   color: var(--text);
   border-left: 1px solid var(--line);
-  box-shadow: -12px 0 40px rgba(5, 10, 31, .18);
+  box-shadow: -12px 0 40px rgba(5, 10, 31, .14);
   flex-direction: column;
   overflow: hidden;
 }
@@ -66,7 +66,7 @@
   padding: 16px 20px 36px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .panel-title-form {
@@ -79,7 +79,7 @@
 .panel-title {
   font-size: 20px;
   font-weight: 800;
-  letter-spacing: -.03em;
+  letter-spacing: -.025em;
   line-height: 1.2;
   border-color: transparent;
   background: transparent;
@@ -92,39 +92,92 @@
   border-color: var(--line);
 }
 
-.panel-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+/* quiet label-and-value rows */
+.task-panel .kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.panel-fields select,
-.panel-fields input {
-  min-height: 32px;
-  padding: 4px 8px;
+.task-panel .kv-row {
+  display: flex;
+  align-items: flex-start;
+  min-height: 30px;
+  gap: 8px;
+}
+
+.task-panel .kv-label {
+  width: 90px;
+  flex: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  padding-top: 5px;
+}
+
+.task-panel .kv-edit {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-panel .kv-val {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 7px;
+  margin-left: -7px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.task-panel .kv-val::-webkit-details-marker {
+  display: none;
+}
+
+.task-panel .kv-val:hover {
+  background: var(--surface-2);
+}
+
+.task-panel .kv-val .avatar {
+  width: 22px;
+  height: 22px;
+  font-size: 9px;
+}
+
+.task-panel .kv-edit[open] .kv-val {
+  margin-bottom: 4px;
+  background: var(--surface-2);
+}
+
+.task-panel .kv-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 0 0 6px;
+}
+
+.task-panel .kv-form select,
+.task-panel .kv-form input[type="date"] {
+  width: auto;
+  min-height: 30px;
+  padding: 3px 8px;
   font-size: 13px;
 }
 
-.panel-fields .is-late,
-.panel-fields .is-urgent {
+.task-panel .kv-form .is-late,
+.task-panel .kv-form .is-urgent {
   color: var(--bad);
-}
-
-.panel-owners {
-  grid-column: 1 / -1;
-}
-
-.panel-owners summary {
-  cursor: pointer;
-  color: var(--link);
-  padding: 4px 0;
 }
 
 .panel-owners .people {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 6px;
+  margin-top: 2px;
 }
 
 .panel-owners .people label {
@@ -151,7 +204,7 @@
 }
 
 .panel-heading {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   margin: 0 0 8px;
 }
@@ -177,62 +230,22 @@
 
 .panel-desc-edit textarea {
   font: 13px/1.55 var(--f-mono);
-  min-height: 150px;
+  min-height: 140px;
 }
 
 .panel-desc-actions {
   margin-top: 8px;
 }
 
-/* Subtask, comment and hours controls when panel is opened outside UpTasks */
-.task-panel .tick {
-  position: relative;
-  display: block;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: 1.5px solid var(--muted);
-  border-radius: 50%;
-  background: none;
-  cursor: pointer;
-  transition: background .15s var(--ease), border-color .15s var(--ease);
-}
-
-.task-panel .tick::before {
-  content: "";
-  position: absolute;
-  inset: -8px;
-}
-
-.task-panel .tick:hover {
-  border-color: var(--ok);
-}
-
-.task-panel .tick.is-on {
-  background: var(--ok);
-  border-color: var(--ok);
-}
-
-.task-panel .tick.is-on::after {
-  content: "";
-  position: absolute;
-  left: 6px;
-  top: 2.5px;
-  width: 4px;
-  height: 9px;
-  border: solid var(--surface);
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
-
 .task-panel .sub.is-done .trow-title {
   color: var(--muted);
+  text-decoration: line-through;
 }
 
 .task-panel .list-row.sub > .trow-title {
   flex: 1 1 140px;
   color: inherit;
-  font-weight: 600;
+  font-weight: 500;
   text-decoration: none;
 }
 
@@ -240,8 +253,9 @@
   color: var(--link);
 }
 
-.task-panel .bar-track {
+.task-panel .progress {
   margin-bottom: 8px;
+  height: 4px;
 }
 
 .task-panel .add-sub {
@@ -293,6 +307,26 @@
   font-weight: 500;
 }
 
+.task-panel .save-template summary {
+  list-style: none;
+  display: inline-flex;
+}
+
+.task-panel .save-template summary::-webkit-details-marker {
+  display: none;
+}
+
+.task-panel .save-template-form {
+  margin-top: 8px;
+}
+
+.task-panel .save-template-form input {
+  flex: 1 1 140px;
+  min-height: 30px;
+  padding: 3px 8px;
+  font-size: 13px;
+}
+
 .panel-confirm {
   padding: 16px;
 }
@@ -309,23 +343,14 @@
 
 /* Beside the list on wide desktops, overlay on mid-width desktops, off on phones. */
 @media (min-width: 1100px) {
-  .shell.has-panel {
-    padding-right: min(500px, 44vw);
+  .shell.has-panel,
+  body.has-panel {
+    padding-right: min(440px, 44vw);
   }
-  .shell.has-panel .task-panel {
-    width: min(500px, 44vw);
+  .shell.has-panel .task-panel,
+  body.has-panel .task-panel {
+    width: min(440px, 44vw);
     box-shadow: none;
-  }
-  .shell.has-panel .trow {
-    flex-wrap: wrap;
-    row-gap: 5px;
-  }
-  .shell.has-panel .trow-main {
-    flex-basis: calc(100% - 102px);
-  }
-  .shell.has-panel .trow .edit {
-    flex-basis: 100%;
-    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   }
 }
 

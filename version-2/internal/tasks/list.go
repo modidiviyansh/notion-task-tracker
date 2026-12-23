@@ -22,8 +22,8 @@ type tabInfo struct {
 }
 
 var tabs = []tabInfo{
-	{Tab: store.TabFocus, Label: "Focus", Lead: "Focus", Accent: "now.", Empty: "All caught up. Nothing is open.", Key: "1"},
-	{Tab: store.TabMine, Label: "My work", Lead: "My", Accent: "work.", Empty: "All caught up. Nothing is waiting on you.", Key: "2"},
+	{Tab: store.TabFocus, Label: "Open", Lead: "Up", Accent: "Projects", Empty: "All caught up. Nothing is open.", Key: "1"},
+	{Tab: store.TabMine, Label: "Mine", Lead: "My", Accent: "work.", Empty: "All caught up. Nothing is waiting on you.", Key: "2"},
 	{Tab: store.TabUpcoming, Label: "Upcoming", Lead: "Coming", Accent: "up.", Empty: "Nothing is due this day."},
 	{Tab: store.TabSlipping, Label: "Slipping", Lead: "Catch these", Accent: "up.", Empty: "Nothing is slipping. Keep it up."},
 	{Tab: store.TabUnowned, Label: "Needs an owner", Lead: "Needs an", Accent: "owner.", Empty: "Every open task has an owner.", leadOnly: true},
@@ -31,26 +31,44 @@ var tabs = []tabInfo{
 	{Tab: store.TabAll, Label: "All", Lead: "All", Accent: "tasks.", Empty: "No tasks yet. Press N to add the first one up."},
 }
 
-type tabLink struct {
-	Label, URL, Key string
-	Current         bool
+type navLink struct {
+	Label, URL string
+	Current    bool
+}
+
+type taskGroup struct {
+	Name      string
+	ProjectID int64
+	PctDone   int
+	Open      int
+	Late      int
+	IsLate    bool
+	HasStats  bool
+	Tasks     []editable
 }
 
 type listData struct {
-	Info     tabInfo
-	Tabs     []tabLink
-	Projects []store.Project
-	People   []core.User // the person filter, for leads
+	Info       tabInfo
+	Tabs       []navLink
+	Views      []navLink
+	GroupLinks []navLink
+	Projects   []store.Project
+	People     []core.User    // the person filter, for leads
+	Owners     []store.Person // active team, for bulk bar
 
+	View, Group, Here          string
 	Search, Status, Month, Day string
 	ProjectID, PersonID        int64
 	PersonName                 string
+	RunningProjects, TotalOpen int
+	FilterCount                int
 
-	Tasks    []editable
+	Groups   []taskGroup
+	HasTasks bool
 	Pager    core.Pager
 	Calendar *calendar
 
-	ClearStatus, ClearPerson, MonthURL string
+	ClearStatus, ClearPerson, ClearAll, MonthURL string
 }
 
 // keep builds a /tasks link that holds on to the project, person and search
@@ -58,7 +76,6 @@ type listData struct {
 func keep(q url.Values, tab store.Tab) string {
 	out := url.Values{"tab": {string(tab)}}
 	for _, k := range []string{"q", "project", "person"} {
-		// A task that needs an owner has nobody to filter by.
 		if v := q.Get(k); v != "" && !(k == "person" && tab == store.TabUnowned) {
 			out.Set(k, v)
 		}
@@ -66,14 +83,29 @@ func keep(q url.Values, tab store.Tab) string {
 	return "/tasks?" + out.Encode()
 }
 
-func without(q url.Values, key string) string {
+func withQuery(q url.Values, overrides map[string]string, drop ...string) string {
 	out := url.Values{}
 	for k, v := range q {
-		if k != key && k != "page" {
-			out[k] = v
+		if k == "page" || slices.Contains(drop, k) {
+			continue
+		}
+		out[k] = slices.Clone(v)
+	}
+	for k, v := range overrides {
+		if v == "" {
+			out.Del(k)
+		} else {
+			out.Set(k, v)
 		}
 	}
+	if len(out) == 0 {
+		return "/tasks"
+	}
 	return "/tasks?" + out.Encode()
+}
+
+func without(q url.Values, key string) string {
+	return withQuery(q, nil, key)
 }
 
 func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
@@ -86,16 +118,46 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 			tab = store.TabAll
 		}
 	}
+
+	view := q.Get("view")
+	if !u.IsLead() || tab == store.TabMine {
+		view = "mine"
+	} else if view != "mine" {
+		view = "team"
+	}
+	if tab == store.TabUnowned {
+		view = "team"
+	}
+
+	group := q.Get("group")
+	switch group {
+	case "", "project", "due", "person":
+	default:
+		f.app.BadRequest(w, r, u, "There is no such group.")
+		return
+	}
+	if group == "" {
+		switch tab {
+		case store.TabFocus, store.TabMine, store.TabSlipping, store.TabUnowned:
+			group = "project"
+		}
+	}
+
 	d := listData{
+		View: view, Group: group, Here: r.URL.RequestURI(),
 		Search: q.Get("q"), Status: q.Get("status"),
 		ProjectID: number(q.Get("project")), PersonID: number(q.Get("person")),
 	}
+
 	for _, t := range tabs {
 		if t.Tab == tab {
 			d.Info = t
 		}
 		if !t.leadOnly || u.IsLead() {
-			d.Tabs = append(d.Tabs, tabLink{Label: t.Label, URL: keep(q, t.Tab), Key: t.Key, Current: t.Tab == tab})
+			if t.Tab == store.TabMine {
+				continue // Mine is in the top view switch
+			}
+			d.Tabs = append(d.Tabs, navLink{Label: t.Label, URL: keep(q, t.Tab), Current: t.Tab == tab})
 		}
 	}
 	switch {
@@ -105,6 +167,54 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 	case d.Info.leadOnly && !u.IsLead():
 		f.app.Forbidden(w, r, u)
 		return
+	}
+
+	// View switch: Mine | Team | Board (members: Mine | Board).
+	boardQ := url.Values{}
+	if d.ProjectID != 0 {
+		boardQ.Set("project", strconv.FormatInt(d.ProjectID, 10))
+	}
+	if d.PersonID != 0 {
+		boardQ.Set("person", strconv.FormatInt(d.PersonID, 10))
+	}
+	if view == "mine" && u.IsLead() {
+		boardQ.Set("view", "mine")
+	}
+	boardURL := "/board"
+	if len(boardQ) > 0 {
+		boardURL += "?" + boardQ.Encode()
+	}
+	if u.IsLead() {
+		mineTab := string(tab)
+		if tab == store.TabMine || tab == store.TabUpcoming {
+			mineTab = ""
+		}
+		teamTab := string(tab)
+		if tab == store.TabMine || tab == store.TabUpcoming {
+			teamTab = ""
+		}
+		d.Views = []navLink{
+			{Label: "Mine", URL: withQuery(q, map[string]string{"view": "mine", "tab": mineTab}, "person", "month", "day"), Current: view == "mine"},
+			{Label: "Team", URL: withQuery(q, map[string]string{"view": "", "tab": teamTab}, "month", "day"), Current: view == "team"},
+			{Label: "Board", URL: boardURL, Current: false},
+		}
+	} else {
+		d.Views = []navLink{
+			{Label: "Mine", URL: withQuery(q, map[string]string{"view": ""}, "month", "day"), Current: true},
+			{Label: "Board", URL: boardURL, Current: false},
+		}
+	}
+
+	for _, g := range []struct{ key, label string }{
+		{"project", "Project"},
+		{"due", "Due date"},
+		{"person", "Person"},
+	} {
+		d.GroupLinks = append(d.GroupLinks, navLink{
+			Label:   g.label,
+			URL:     withQuery(q, map[string]string{"group": g.key}),
+			Current: group == g.key,
+		})
 	}
 
 	var err error
@@ -124,6 +234,10 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 		f.fail(w, r, u, err)
 		return
 	}
+	d.Owners = make([]store.Person, len(team))
+	for i, p := range team {
+		d.Owners[i] = store.Person{ID: p.ID, Name: p.Name}
+	}
 	if u.IsLead() && tab != store.TabUnowned {
 		d.People = team
 		// Someone who has left stays chosen.
@@ -134,11 +248,42 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 	if d.Status != "" {
 		d.ClearStatus = without(q, "status")
 	}
+
+	if d.Search != "" {
+		d.FilterCount++
+	}
+	if d.ProjectID != 0 {
+		d.FilterCount++
+	}
+	if d.PersonID != 0 {
+		d.FilterCount++
+	}
+	if d.Status != "" {
+		d.FilterCount++
+	}
+	if tab != store.TabFocus && tab != store.TabMine {
+		d.FilterCount++
+	}
+	if d.FilterCount > 0 {
+		d.ClearAll = withQuery(url.Values{}, map[string]string{"view": q.Get("view"), "group": q.Get("group")})
+	}
+
 	filter := store.Filter{
 		Tab: tab, Search: d.Search, ProjectID: d.ProjectID, AssigneeID: d.PersonID, Status: d.Status,
 		Page: core.PageNumber(r),
 	}
-	title := "UpTasks · " + d.Info.Label
+	if view == "mine" && filter.AssigneeID == 0 {
+		if filter.Tab == store.TabFocus {
+			filter.Tab = store.TabMine
+		} else if filter.Tab != store.TabMine {
+			filter.AssigneeID = u.ID
+		}
+	}
+
+	title := "UpProjects"
+	if tab != store.TabFocus && tab != store.TabMine {
+		title = "UpProjects · " + d.Info.Label
+	}
 
 	if tab == store.TabUpcoming {
 		if d.Day = q.Get("day"); d.Day == "" {
@@ -159,13 +304,124 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 		d.MonthURL = keep(q, tab) + "&month=" + day.Format("2006-01")
 	}
 
-	tasks, more, err := f.store.List(ctx, u, filter)
+	stats, err := f.store.ProjectStats(ctx, u, filter)
 	if err != nil {
 		f.fail(w, r, u, err)
 		return
 	}
-	d.Tasks, d.Pager = editables(tasks, team, r.URL.RequestURI()), core.NewPager(r, more)
+	for pid, st := range stats {
+		d.TotalOpen += st.Open
+		if pid != 0 && st.Open > 0 {
+			d.RunningProjects++
+		}
+	}
+
+	var tasks []store.Task
+	var more bool
+	if group != "" {
+		tasks, more, err = f.store.ListGrouped(ctx, u, filter, group)
+	} else {
+		tasks, more, err = f.store.List(ctx, u, filter)
+	}
+	if err != nil {
+		f.fail(w, r, u, err)
+		return
+	}
+	d.HasTasks = len(tasks) > 0
+	d.Pager = core.NewPager(r, more)
+
+	showProject := group != "project"
+	showShipped := tab == store.TabShipped
+	switch group {
+	case "project":
+		d.Groups = groupByProject(tasks, stats, team, d.Here, showShipped)
+	case "due":
+		for _, g := range store.GroupTasks(tasks, f.app.Today()) {
+			d.Groups = append(d.Groups, taskGroup{
+				Name:   g.Name,
+				IsLate: g.Name == "Late",
+				Tasks:  editablesWith(g.Tasks, team, d.Here, showProject, showShipped),
+			})
+		}
+	case "person":
+		d.Groups = groupByPerson(tasks, team, d.Here, showProject, showShipped)
+	default:
+		if len(tasks) > 0 {
+			d.Groups = []taskGroup{{Tasks: editablesWith(tasks, team, d.Here, showProject, showShipped)}}
+		}
+	}
+
 	f.views.Render(w, r, u, "list.html", core.Page{Title: title, Nav: "tasks", Data: d})
+}
+
+func groupByProject(tasks []store.Task, stats map[int64]store.ProjectProgress, team []core.User, here string, showShipped bool) []taskGroup {
+	var groups []taskGroup
+	var cur []store.Task
+	curPID := int64(-1)
+	flush := func() {
+		if len(cur) == 0 {
+			return
+		}
+		first := cur[0]
+		g := taskGroup{
+			Name:      first.ProjectName,
+			ProjectID: first.ProjectID,
+			HasStats:  true,
+			Tasks:     editablesWith(cur, team, here, false, showShipped),
+		}
+		if g.ProjectID == 0 {
+			g.Name = "No project"
+		}
+		if st, ok := stats[first.ProjectID]; ok {
+			g.PctDone = st.PctDone()
+			g.Open = st.Open
+			g.Late = st.Late
+		}
+		groups = append(groups, g)
+	}
+	for _, t := range tasks {
+		if t.ProjectID != curPID {
+			flush()
+			cur = nil
+			curPID = t.ProjectID
+		}
+		cur = append(cur, t)
+	}
+	flush()
+	return groups
+}
+
+func groupByPerson(tasks []store.Task, team []core.User, here string, showProject, showShipped bool) []taskGroup {
+	var groups []taskGroup
+	var cur []store.Task
+	curUID := int64(-1)
+	curName := ""
+	flush := func() {
+		if len(cur) == 0 {
+			return
+		}
+		groups = append(groups, taskGroup{
+			Name:  curName,
+			Tasks: editablesWith(cur, team, here, showProject, showShipped),
+		})
+	}
+	for _, t := range tasks {
+		uid := int64(0)
+		name := "No owner"
+		if len(t.Assignees) > 0 {
+			uid = t.Assignees[0].ID
+			name = t.Assignees[0].Name
+		}
+		if uid != curUID {
+			flush()
+			cur = nil
+			curUID = uid
+			curName = name
+		}
+		cur = append(cur, t)
+	}
+	flush()
+	return groups
 }
 
 // Calendar.

@@ -1,0 +1,32 @@
+{{define "head"}}{{template "tasks-assets"}}{{end}}
+
+{{define "content"}}
+{{with .Data}}
+<section class="card narrow stack">
+  <p class="kicker">Bulk update</p>
+  {{if eq .Kind "finish"}}
+  <h1>Subtasks still <em>open.</em></h1>
+  <p>These tasks still have open subtasks. Finish them anyway? Nothing has changed yet.</p>
+  <ul class="list">
+    {{range .Tasks}}<li class="list-row">
+      <div class="grow">
+        <p><strong><span class="key">{{.Task.Key}}</span> {{.Task.Title}}</strong></p>
+        <ul>{{range .Open}}<li><span class="key">{{.Key}}</span> {{.Title}}</li>{{end}}</ul>
+      </div>
+    </li>{{end}}
+  </ul>
+  {{else}}
+  <h1>Hand them <em>on?</em></h1>
+  <p>These tasks will leave your list{{if .To}} and go to {{.To}}{{end}}. You will not see them after that, so you cannot undo those. Nothing has changed yet.</p>
+  <ul class="list">
+    {{range .Tasks}}<li class="list-row"><span class="key">{{.Task.Key}}</span> {{.Task.Title}}</li>{{end}}
+  </ul>
+  {{end}}
+  <form class="row" method="post" action="{{.Action}}">
+    {{template "send-again" .Fields}}
+    <button class="btn btn-primary" name="anyway" value="1">{{if eq .Kind "finish"}}Finish anyway{{else if .To}}Hand them on{{else}}Remove me{{end}}</button>
+    <a class="btn" href="{{.Cancel}}" autofocus>Cancel</a>
+  </form>
+</section>
+{{end}}
+{{end}}

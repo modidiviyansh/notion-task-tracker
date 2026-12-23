@@ -36,7 +36,7 @@ func TestRowsAndCardsChangeATaskInPlace(t *testing.T) {
 	// Several owners are shown as such, so that a pick cannot drop any.
 	e.add(e.Member, store.NewTask{Title: "Both of us", Assignees: []int64{e.Member.ID, e.Other.ID}})
 	body := e.page(e.Member, "/tasks?tab=focus", 200)
-	has(t, body, `title="Mira Member, Omar Other">several owners</a>`)
+	has(t, body, `title="Mira Member, Omar Other">`, `several owners</span></a>`)
 	lacks(t, body, `aria-label="Owner of UP-2"`)
 
 	// An owner who has left is still shown on their task, and offered on no other.

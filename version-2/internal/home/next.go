@@ -13,10 +13,8 @@ import (
 
 const (
 	nextNotices = 3
-	awayDays    = 7      // how far ahead "who is away" and "this week" look
+	awayDays    = 7      // how far ahead "who is away" looks
 	fullDay     = 8 * 60 // the height of the week's bars, unless a day is longer
-
-	isOpen = `t.status IN ('backlog','todo','doing','review')`
 )
 
 type away struct {
@@ -25,19 +23,19 @@ type away struct {
 	Half, Today      bool
 }
 
-// nextData is UpNext: Team today for a lead, My day for everyone.
+// nextData is UpNext: Team lanes for a lead, My day for everyone.
 type nextData struct {
 	Date, Greeting, FirstName string
 
-	Lead bool   // may switch to Team today
-	Team bool   // Team today is shown, not My day
+	Lead bool   // may switch to Team
+	Team bool   // Team lanes are shown, not My day
 	Here string // where the forms on this page come back to
 
 	Notices     []notice
 	MoreNotices bool
 	Links       []link
 
-	Desk  teamData // Team today
+	Desk  teamData // Team lanes
 	Day   dayData  // My day
 	Pager core.Pager
 }
@@ -71,7 +69,7 @@ func (h *handler) next(w http.ResponseWriter, r *http.Request, u *core.User) {
 		return
 	}
 	// Ticking off the last task of a page leaves nothing on it.
-	if page > 1 && len(d.Desk.People) == 0 && len(d.Day.Groups) == 0 {
+	if page > 1 && len(d.Desk.Lanes) == 0 && len(d.Day.Lanes) == 0 {
 		first := "/"
 		if u.IsLead() && !team {
 			first = "/?view=mine"

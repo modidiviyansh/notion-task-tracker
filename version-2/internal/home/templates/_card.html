@@ -1,0 +1,28 @@
+{{define "lane-card"}}
+{{$t := .Task}}
+{{$here := .Here}}
+<article class="lane-card task-card{{if $t.Urgent}} is-urgent{{end}}" data-task-id="{{$t.ID}}" data-assignees="{{$t.AssigneesCSV}}">
+  <div class="lane-card-top">
+    <form method="post" action="/tasks/{{$t.ID}}/set" data-quick>
+      <input type="hidden" name="field" value="status">
+      <input type="hidden" name="value" value="done">
+      <input type="hidden" name="next" value="{{$here}}">
+      <button class="tick" aria-label="Mark {{$t.Key}} done" title="Mark done"></button>
+    </form>
+    <a class="lane-title" href="/tasks/{{$t.ID}}" draggable="false">{{$t.Title}}</a>
+    {{if $t.Urgent}}<span class="dot-urgent" title="Urgent"></span>{{end}}
+  </div>
+  {{if $t.Subtasks}}
+  <span class="progress" title="{{$t.SubtasksDone}} of {{$t.Subtasks}} subtasks"><span style="width:{{pct $t.SubtasksDone $t.Subtasks}}%"></span></span>
+  {{end}}
+  {{if or $t.DueLabel $t.RepeatLabel $t.ParentID (and .ShowProject $t.ProjectName) (gt $t.Subtasks 0)}}
+  <div class="lane-meta">
+    {{if $t.DueLabel}}<span class="{{if $t.Overdue}}late{{end}}">{{$t.DueLabel}}</span>{{end}}
+    {{if $t.RepeatLabel}}<span class="lane-repeat">{{$t.RepeatLabel}}</span>{{end}}
+    {{if and .ShowProject $t.ProjectName}}<span>{{$t.ProjectName}}</span>{{end}}
+    {{if $t.ParentID}}<span class="lane-parent">in {{if $t.ParentVisible}}<a href="/tasks/{{$t.ParentID}}" draggable="false">{{taskkey $t.ParentID}} {{$t.ParentTitle}}</a>{{else}}{{taskkey $t.ParentID}} {{$t.ParentTitle}}{{end}}</span>{{end}}
+    {{if $t.Subtasks}}<span class="lane-subcount">{{$t.SubtasksDone}} of {{$t.Subtasks}} subtasks</span>{{end}}
+  </div>
+  {{end}}
+</article>
+{{end}}

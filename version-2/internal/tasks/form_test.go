@@ -13,7 +13,7 @@ import (
 var (
 	editRE     = regexp.MustCompile(`(?s)<form class="card stack" method="post" action="/tasks/[0-9]+" data-guard>.*?</form>`)
 	inputRE    = regexp.MustCompile(`<input\s[^>]*>`)
-	selectRE   = regexp.MustCompile(`(?s)<select name="([^"]+)">(.*?)</select>`)
+	selectRE   = regexp.MustCompile(`(?s)<select name="([^"]+)"[^>]*>(.*?)</select>`)
 	selectedRE = regexp.MustCompile(`<option value="([^"]*)" selected>`)
 	areaRE     = regexp.MustCompile(`(?s)<textarea name="body"[^>]*>(.*?)</textarea>`)
 )

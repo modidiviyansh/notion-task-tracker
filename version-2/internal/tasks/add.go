@@ -140,11 +140,11 @@ func (d draft) newTask(parent int64) store.NewTask {
 
 // taskForm is what the fields of the new and edit forms hold.
 type taskForm struct {
-	Title, Body, Status, Due string
-	Priority                 int
-	ProjectID, ParentID      int64
-	Assignees                []int64
-	Today                    bool // came from "add a task for today"
+	Title, Body, Status, Due, Repeat, Subtasks string
+	Priority                                   int
+	ProjectID, ParentID                        int64
+	Assignees                                  []int64
+	Today                                      bool // came from "add a task for today"
 }
 
 type option struct {
@@ -220,7 +220,18 @@ func (f *feature) renderNew(w http.ResponseWriter, r *http.Request, u *core.User
 }
 
 func (f *feature) newForm(w http.ResponseWriter, r *http.Request, u *core.User) {
-	form := draft{}.form(u, number(r.URL.Query().Get("parent")))
+	q := r.URL.Query()
+	form := draft{}.form(u, number(q.Get("parent")))
+	if q.Has("assignee") {
+		raw := strings.TrimSpace(q.Get("assignee"))
+		if raw == "0" {
+			form.Assignees = []int64{}
+		} else if aid := number(raw); aid != 0 {
+			if person, err := f.store.UserByID(r.Context(), aid); err == nil && person.Active {
+				form.Assignees = []int64{person.ID}
+			}
+		}
+	}
 	f.renderNew(w, r, u, form, nil)
 }
 
@@ -248,11 +259,57 @@ func priorityOf(s string) int {
 	return p
 }
 
+func (f *feature) parseSubtaskLines(ctx context.Context, raw string) ([]store.NewTask, []string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil, nil
+	}
+	var lines []string
+	for _, s := range strings.Split(unix(raw), "\n") {
+		if s = stripListMarker(s); s != "" {
+			lines = append(lines, s)
+		}
+	}
+	if len(lines) == 0 {
+		return nil, nil, nil
+	}
+	if len(lines) > 100 {
+		return nil, []string{"A task can have at most 100 subtasks at once."}, nil
+	}
+	var items []store.NewTask
+	var problems []string
+	for i, line := range lines {
+		if len(line) > maxLine {
+			problems = append(problems, "Subtask "+strconv.Itoa(i+1)+": that line is too long.")
+			continue
+		}
+		d, err := f.resolve(ctx, line)
+		if err != nil {
+			return nil, nil, err
+		}
+		if ps := d.problems(); len(ps) > 0 {
+			prefix := "Subtask " + strconv.Itoa(i+1) + ": "
+			for _, p := range ps {
+				problems = append(problems, prefix+p)
+			}
+			continue
+		}
+		items = append(items, d.newTask(0))
+	}
+	return items, problems, nil
+}
+
 func (f *feature) create(w http.ResponseWriter, r *http.Request, u *core.User) {
 	p := r.PostForm
 	rawTitle := p.Get("title")
+	body := p.Get("body")
+	if strings.TrimSpace(body) == "" {
+		body = p.Get("notes")
+	} else if notes := strings.TrimSpace(p.Get("notes")); notes != "" {
+		body = strings.TrimRight(body, "\n") + "\n\n" + notes
+	}
+	subRaw := p.Get("subtasks")
 	form := taskForm{
-		Title: rawTitle, Body: p.Get("body"), Status: p.Get("status"), Due: p.Get("due"),
+		Title: rawTitle, Body: body, Status: p.Get("status"), Due: p.Get("due"), Subtasks: subRaw,
 		Priority: priorityOf(p.Get("priority")), ProjectID: number(p.Get("project")),
 		ParentID: number(p.Get("parent")), Assignees: postedIDs(p["assignee"]), Today: p.Get("today") != "",
 	}
@@ -283,14 +340,21 @@ func (f *feature) create(w http.ResponseWriter, r *http.Request, u *core.User) {
 	} else if len(form.Assignees) == 0 && d.Assignees != nil {
 		form.Assignees = d.Assignees
 	}
-	if problems := d.problems(); len(problems) > 0 {
+	problems := d.problems()
+	subTasks, subProblems, err := f.parseSubtaskLines(r.Context(), subRaw)
+	if err != nil {
+		f.fail(w, r, u, err)
+		return
+	}
+	problems = append(problems, subProblems...)
+	if len(problems) > 0 {
 		f.renderNew(w, r, u, form, problems)
 		return
 	}
-	id, err := f.store.Create(r.Context(), u, store.NewTask{
+	id, _, err := f.store.CreateTree(r.Context(), u, store.NewTask{
 		Title: form.Title, Body: form.Body, Status: form.Status, Priority: form.Priority, DueDate: form.Due,
 		ProjectID: form.ProjectID, ParentID: form.ParentID, Assignees: form.Assignees,
-	})
+	}, subTasks)
 	var in store.InputError
 	switch {
 	case errors.As(err, &in):
@@ -407,14 +471,48 @@ func (f *feature) applyPickerValues(ctx context.Context, due, pri, who string, d
 }
 
 // quick is UpAdd and My day's "add a task for today" (today=1): it saves the line
-// and returns to the page it was typed on.
+// (along with optional subtasks and notes via CreateTree) and returns to the
+// page it was typed on.
 func (f *feature) quick(w http.ResponseWriter, r *http.Request, u *core.User) {
 	d, ok := f.resolveLine(w, r, u, r.PostFormValue("text"))
 	if !ok || !f.applyPickers(w, r, u, &d) {
 		return
 	}
-	id, ok := f.createDraft(w, r, u, d, 0)
-	if !ok || r.PostFormValue("today") != "" && !f.pickForToday(w, r, u, id) {
+	notes := r.PostFormValue("notes")
+	subRaw := r.PostFormValue("subtasks")
+
+	form := d.form(u, 0)
+	form.Today = r.PostFormValue("today") != ""
+	form.Subtasks = subRaw
+	if strings.TrimSpace(notes) != "" {
+		form.Body = notes
+	}
+
+	problems := d.problems()
+	subTasks, subProblems, err := f.parseSubtaskLines(r.Context(), subRaw)
+	if err != nil {
+		f.fail(w, r, u, err)
+		return
+	}
+	problems = append(problems, subProblems...)
+	if len(problems) > 0 {
+		f.renderNew(w, r, u, form, problems)
+		return
+	}
+
+	parent := d.newTask(0)
+	parent.Body = notes
+	id, _, err := f.store.CreateTree(r.Context(), u, parent, subTasks)
+	var in store.InputError
+	switch {
+	case errors.As(err, &in):
+		f.renderNew(w, r, u, form, []string{string(in)})
+		return
+	case err != nil:
+		f.fail(w, r, u, err)
+		return
+	}
+	if form.Today && !f.pickForToday(w, r, u, id) {
 		return
 	}
 	message := "Added " + core.Key(id)

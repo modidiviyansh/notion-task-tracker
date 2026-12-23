@@ -34,9 +34,9 @@ type docRef struct {
 // original is the form as it was served. Only fields that differ from it are
 // saved, so an old tab cannot undo what someone else changed meanwhile.
 type original struct {
-	Title, Body, Status, Due, Assignees string
-	Priority                            int
-	ProjectID                           int64
+	Title, Body, Status, Due, Repeat, Assignees string
+	Priority                                    int
+	ProjectID                                   int64
 }
 
 type taskData struct {
@@ -94,8 +94,8 @@ func joinIDs(ids []int64) string {
 
 func formOf(t store.Task) taskForm {
 	f := taskForm{
-		Title: t.Title, Body: t.Body, Status: t.Status, Due: t.DueDate, Priority: t.Priority,
-		ProjectID: t.ProjectID, Assignees: []int64{},
+		Title: t.Title, Body: t.Body, Status: t.Status, Due: t.DueDate, Repeat: t.Repeat,
+		Priority: t.Priority, ProjectID: t.ProjectID, Assignees: []int64{},
 	}
 	for _, p := range t.Assignees {
 		f.Assignees = append(f.Assignees, p.ID)
@@ -106,7 +106,7 @@ func formOf(t store.Task) taskForm {
 func originalOf(t store.Task) original {
 	f := formOf(t)
 	return original{
-		Title: f.Title, Body: fingerprint(f.Body), Status: f.Status, Due: f.Due,
+		Title: f.Title, Body: fingerprint(f.Body), Status: f.Status, Due: f.Due, Repeat: f.Repeat,
 		Assignees: joinIDs(f.Assignees), Priority: f.Priority, ProjectID: f.ProjectID,
 	}
 }
@@ -252,6 +252,9 @@ func (f *feature) update(w http.ResponseWriter, r *http.Request, u *core.User) {
 	}
 	if v, ok := changed("due"); ok {
 		form.Due, patch.DueDate = v, &v
+	}
+	if v, ok := changed("repeat"); ok {
+		form.Repeat, patch.Repeat = v, &v
 	}
 	if v, ok := changed("priority"); ok {
 		n := priorityOf(v)

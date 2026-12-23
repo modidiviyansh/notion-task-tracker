@@ -1,4 +1,4 @@
-// Package tasks: UpBoard, UpTasks, the task page, quick add and the calendar.
+// Package tasks: UpBoard, UpProjects, the task page, quick add and the calendar.
 //
 // Who may see a task is decided by store alone. The few queries made here (the
 // calendar, hours and documents) join on store.Visible or run only after
@@ -28,8 +28,10 @@ var templateFiles embed.FS
 var staticFiles embed.FS
 
 const (
-	maxUndoBytes = 2 << 20 // 2 MiB total heap cap for server-side undo tokens
-	maxUndoCount = 64
+	maxUndoBytes     = 2 << 20 // 2 MiB total heap cap for server-side undo tokens
+	maxUndoCount     = 64
+	maxBulkUndoCount = 64
+	maxBulkUndoItems = 2000
 )
 
 type undoEntry struct {
@@ -39,15 +41,23 @@ type undoEntry struct {
 	bytes          int
 }
 
+type bulkUndoEntry struct {
+	userID int64
+	items  []store.UndoItem
+}
+
 type feature struct {
 	app   *core.App
 	store *store.Store
 	views *core.Views
 
-	undoMu    sync.Mutex
-	undos     map[string]undoEntry
-	undoOrder []string
-	undoBytes int
+	undoMu        sync.Mutex
+	undos         map[string]undoEntry
+	undoOrder     []string
+	undoBytes     int
+	bulkUndos     map[string]bulkUndoEntry
+	bulkOrder     []string
+	bulkUndoItems int
 }
 
 // Register adds the routes of this feature.
@@ -67,7 +77,18 @@ func Register(app *core.App) {
 			}
 			return t.Format("Mon ") + core.FormatDate(day, app.Now())
 		},
+		"duelabel": func(day string) string {
+			if day == "" {
+				return ""
+			}
+			if day == app.Today() {
+				return "Today"
+			}
+			return core.FormatDate(day, app.Now())
+		},
 		"deliveryclass": deliveryClass,
+		"repeats":       func() []string { return core.Repeats },
+		"repeatlabel":   core.RepeatLabel,
 	}, "templates/*.html")
 
 	app.Page("GET /tasks", f.list)
@@ -75,6 +96,7 @@ func Register(app *core.App) {
 	app.Page("GET /tasks/new", f.newForm)
 	app.Page("POST /tasks", f.create)
 	app.Page("POST /tasks/quick", f.quick)
+	app.Page("POST /tasks/bulk", f.bulk)
 	app.Page("GET /tasks/preview", f.preview)
 	app.Page("GET /tasks/{id}", f.show)
 	app.Page("POST /tasks/{id}", f.update)
@@ -183,6 +205,49 @@ func (f *feature) takeUndo(userID, taskID int64, field, tok string) (value, from
 		f.undoOrder = slices.Delete(f.undoOrder, idx, idx+1)
 	}
 	return e.value, e.from, true
+}
+
+func (f *feature) saveBulkUndo(userID int64, items []store.UndoItem) string {
+	if len(items) == 0 || len(items) > maxBulkUndoItems {
+		return ""
+	}
+	var raw [12]byte
+	_, _ = rand.Read(raw[:])
+	tok := "@bulk:" + hex.EncodeToString(raw[:])
+	f.undoMu.Lock()
+	defer f.undoMu.Unlock()
+	if f.bulkUndos == nil {
+		f.bulkUndos = map[string]bulkUndoEntry{}
+	}
+	for len(f.bulkOrder) >= maxBulkUndoCount || (len(f.bulkOrder) > 0 && f.bulkUndoItems+len(items) > maxBulkUndoItems) {
+		old := f.bulkOrder[0]
+		copy(f.bulkOrder, f.bulkOrder[1:])
+		f.bulkOrder[len(f.bulkOrder)-1] = ""
+		f.bulkOrder = f.bulkOrder[:len(f.bulkOrder)-1]
+		if e, ok := f.bulkUndos[old]; ok {
+			f.bulkUndoItems -= len(e.items)
+			delete(f.bulkUndos, old)
+		}
+	}
+	f.bulkUndos[tok] = bulkUndoEntry{userID: userID, items: slices.Clone(items)}
+	f.bulkOrder = append(f.bulkOrder, tok)
+	f.bulkUndoItems += len(items)
+	return tok
+}
+
+func (f *feature) takeBulkUndo(userID int64, tok string) ([]store.UndoItem, bool) {
+	f.undoMu.Lock()
+	defer f.undoMu.Unlock()
+	e, found := f.bulkUndos[tok]
+	if !found || e.userID != userID {
+		return nil, false
+	}
+	f.bulkUndoItems -= len(e.items)
+	delete(f.bulkUndos, tok)
+	if idx := slices.Index(f.bulkOrder, tok); idx >= 0 {
+		f.bulkOrder = slices.Delete(f.bulkOrder, idx, idx+1)
+	}
+	return e.items, true
 }
 
 func lateLabel(days int) string {

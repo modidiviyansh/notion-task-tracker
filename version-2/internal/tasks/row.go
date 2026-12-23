@@ -10,8 +10,10 @@ import (
 // editable is a task on a list or board, with what its controls need.
 type editable struct {
 	store.Task
-	Here   string         // where a change returns to
-	Owners []store.Person // the owner picker's choices
+	Here        string         // where a change returns to
+	Owners      []store.Person // the owner picker's choices
+	ShowProject bool           // show #project on the row (when not grouped by project)
+	ShowShipped bool           // show Done date and delivery pill
 }
 
 func editables(tasks []store.Task, team []core.User, here string) []editable {
@@ -26,6 +28,15 @@ func editables(tasks []store.Task, team []core.User, here string) []editable {
 		if len(t.Assignees) == 1 && !slices.ContainsFunc(people, func(p store.Person) bool { return p.ID == t.Assignees[0].ID }) {
 			out[i].Owners = append(slices.Clip(people), t.Assignees[0])
 		}
+	}
+	return out
+}
+
+func editablesWith(tasks []store.Task, team []core.User, here string, showProject, showShipped bool) []editable {
+	out := editables(tasks, team, here)
+	for i := range out {
+		out[i].ShowProject = showProject
+		out[i].ShowShipped = showShipped
 	}
 	return out
 }

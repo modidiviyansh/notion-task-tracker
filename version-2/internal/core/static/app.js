@@ -13,6 +13,8 @@
   var addAnother = document.getElementById("upadd-another");
   var addStatus = document.getElementById("upadd-status");
   var assigneesLoaded = false;
+  var assigneesPromise = null;
+  var pendingAssignee = "";
   var prioritiesLoaded = false;
 
   var searchDialog = document.getElementById("upsearch");
@@ -31,10 +33,19 @@
     });
   }
 
+  function applyPendingAssignee() {
+    if (!assigneeSelect) return;
+    assigneeSelect.value = pendingAssignee || "";
+  }
+
   function loadAssignees() {
-    if (assigneesLoaded || !assigneeSelect || typeof fetch !== "function") return;
+    if (!assigneeSelect || typeof fetch !== "function") return;
+    if (assigneesLoaded) {
+      applyPendingAssignee();
+      return;
+    }
     assigneesLoaded = true;
-    fetch("/search/assignees")
+    assigneesPromise = fetch("/search/assignees")
       .then(function (res) { return res.ok && !res.redirected ? res.json() : null; })
       .then(function (people) {
         if (!Array.isArray(people)) return;
@@ -44,15 +55,19 @@
           opt.textContent = p.name;
           assigneeSelect.append(opt);
         });
+        applyPendingAssignee();
+        if (input && input.value.trim()) refreshPreview();
       })
-      .catch(function () { assigneesLoaded = false; });
+      .catch(function () { assigneesLoaded = false; assigneesPromise = null; });
   }
 
-  function openAdd() {
+  function openAdd(opts) {
     if (!dialog || !dialog.showModal) return;
     if (searchDialog && searchDialog.open) searchDialog.close();
+    pendingAssignee = (opts && opts.assignee) ? String(opts.assignee) : "";
     loadPriorities();
     loadAssignees();
+    applyPendingAssignee();
     if (addNext) {
       var st = typeof history !== "undefined" ? history.state : null;
       addNext.value = st && st.updeskPanel && st.base ? st.base : "";
@@ -86,9 +101,11 @@
 
   document.addEventListener("click", function (e) {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    if (dialog && dialog.showModal && e.target.closest && e.target.closest("[data-upadd]")) {
+    var upaddEl = dialog && dialog.showModal && e.target.closest && e.target.closest("[data-upadd]");
+    if (upaddEl) {
       e.preventDefault();
-      openAdd();
+      var aid = upaddEl.getAttribute ? (upaddEl.getAttribute("data-assignee") || "") : "";
+      openAdd({ assignee: aid });
       return;
     }
     if (searchDialog && searchDialog.showModal && e.target.closest && e.target.closest("[data-search-open]")) {
@@ -112,6 +129,8 @@
 
   if (dialog && dialog.showModal) {
     dialog.addEventListener("close", function () {
+      pendingAssignee = "";
+      if (assigneeSelect) assigneeSelect.value = "";
       if (addAnother) addAnother.checked = false;
       if (addStatus) addStatus.textContent = "";
       if (typeof URLSearchParams === "function" && location.search && typeof history !== "undefined" && history.replaceState) {
@@ -522,7 +541,7 @@
   });
   document.addEventListener("change", function (e) {
     var el = e.target;
-    if (!el.matches(sendOnChange) || !el.form) return;
+    if (!el.matches(sendOnChange) || !el.form || (el.hasAttribute && el.hasAttribute("data-no-autosubmit"))) return;
     if (el === keyed) waiting = el;
     else send(el);
   });

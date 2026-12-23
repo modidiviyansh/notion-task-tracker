@@ -3,33 +3,66 @@
 {{define "content"}}
 {{with .Data}}
 <header class="page-head">
-  <div><p class="kicker">UpTasks</p><h1>{{.Info.Lead}} <em>{{.Info.Accent}}</em></h1></div>
+  <div>
+    <p class="kicker">UpProjects</p>
+    <h1>{{.Info.Lead}}<em>{{.Info.Accent}}</em></h1>
+    <p>{{if .RunningProjects}}{{.RunningProjects}} running &middot; {{end}}{{if eq .TotalOpen 1}}1 open task{{else}}{{.TotalOpen}} open tasks{{end}}</p>
+  </div>
+  <div class="row">
+    <nav class="seg" aria-label="Views">
+      {{range .Views}}<a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+    </nav>
+    <a class="btn" href="/templates">Templates</a>
+  </div>
 </header>
 
-<nav class="tabs" aria-label="Task views">
-  {{range .Tabs}}<a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}{{if .Key}} <kbd class="key-hint js-only">{{.Key}}</kbd>{{end}}</a>{{end}}
-  <a href="/board">UpBoard <kbd class="key-hint js-only">3</kbd></a>
-</nav>
+<div class="list-toolbar">
+  {{if not .Calendar}}
+  <nav class="seg seg-sm" aria-label="Group by">
+    {{range .GroupLinks}}<a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+  </nav>
+  {{end}}
 
-<form class="toolbar-row" method="get" action="/tasks">
-  <input type="hidden" name="tab" value="{{.Info.Tab}}">
-  {{if .Month}}<input type="hidden" name="month" value="{{.Month}}">{{end}}
-  {{if .Day}}<input type="hidden" name="day" value="{{.Day}}">{{end}}
-  {{if .Status}}<input type="hidden" name="status" value="{{.Status}}">{{end}}
-  {{if and .PersonID (not .People)}}<input type="hidden" name="person" value="{{.PersonID}}">{{end}}
-  <input type="search" name="q" value="{{.Search}}" placeholder="Search this view" aria-label="Search this view">
-  <select name="project" data-autosubmit aria-label="Project">
-    <option value="">All projects</option>
-    {{range .Projects}}<option value="{{.ID}}"{{if eq .ID $.Data.ProjectID}} selected{{end}}>{{.Name}}</option>{{end}}
-  </select>
-  {{if .People}}<select name="person" data-autosubmit aria-label="Person">
-    <option value="">Everyone</option>
-    {{range .People}}<option value="{{.ID}}"{{if eq .ID $.Data.PersonID}} selected{{end}}>{{.Name}}</option>{{end}}
-  </select>{{end}}
-  <button class="btn btn-sm">Filter</button>
+  <details class="filter-disc">
+    <summary class="btn btn-sm btn-ghost">Filter{{if .FilterCount}} <span class="mono">({{.FilterCount}})</span>{{end}}</summary>
+    <div class="filter-panel card stack">
+      <nav class="filter-views" aria-label="Task filters">
+        {{range .Tabs}}<a class="chip" href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+      </nav>
+      <form class="form-row" method="get" action="/tasks">
+        <input type="hidden" name="tab" value="{{.Info.Tab}}">
+        {{if .Group}}<input type="hidden" name="group" value="{{.Group}}">{{end}}
+        {{if eq .View "mine"}}<input type="hidden" name="view" value="mine">{{end}}
+        {{if .Month}}<input type="hidden" name="month" value="{{.Month}}">{{end}}
+        {{if .Day}}<input type="hidden" name="day" value="{{.Day}}">{{end}}
+        {{if .Status}}<input type="hidden" name="status" value="{{.Status}}">{{end}}
+        {{if and .PersonID (not .People)}}<input type="hidden" name="person" value="{{.PersonID}}">{{end}}
+        <label class="field">Search
+          <input type="search" name="q" value="{{.Search}}" placeholder="Search tasks" aria-label="Search this view">
+        </label>
+        <label class="field">Project
+          <select name="project" data-autosubmit aria-label="Project">
+            <option value="">All projects</option>
+            {{range .Projects}}<option value="{{.ID}}"{{if eq .ID $.Data.ProjectID}} selected{{end}}>{{.Name}}</option>{{end}}
+          </select>
+        </label>
+        {{if .People}}<label class="field">Person
+          <select name="person" data-autosubmit aria-label="Person">
+            <option value="">Everyone</option>
+            {{range .People}}<option value="{{.ID}}"{{if eq .ID $.Data.PersonID}} selected{{end}}>{{.Name}}</option>{{end}}
+          </select>
+        </label>{{end}}
+        <div class="row">
+          <button class="btn btn-sm btn-primary">Apply</button>
+          {{if .ClearAll}}<a class="btn btn-sm btn-ghost" href="{{.ClearAll}}">Clear</a>{{end}}
+        </div>
+      </form>
+    </div>
+  </details>
+
   {{if .Status}}<a class="chip" href="{{.ClearStatus}}" title="Remove this filter">Status: {{status .Status}} &times;</a>{{end}}
   {{if and .PersonID (not .People)}}<a class="chip" href="{{.ClearPerson}}" title="Remove this filter">Person{{with .PersonName}}: {{.}}{{end}} &times;</a>{{end}}
-</form>
+</div>
 
 {{if .Calendar}}{{with .Calendar}}
 <div class="row between cal-bar">
@@ -51,18 +84,50 @@
 {{if not .Total}}<p class="muted cal-empty">Nothing is due this month.</p>{{end}}
 {{end}}{{else}}
 {{if .Day}}<div class="row between cal-bar"><h2>Due {{weekday .Day}}</h2><a class="btn btn-sm" href="{{.MonthURL}}">Back to the month</a></div>{{end}}
-{{if .Tasks}}
-<ul class="trows">
-  {{range .Tasks}}<li class="trow{{if not .Open}} is-done{{end}}">
-    <span class="c-tick">{{template "task-tick" .}}</span>
-    <span class="key">{{.Key}}</span>
-    <div class="trow-main">
-      <a class="trow-title" href="/tasks/{{.ID}}">{{.Title}}</a>
-      <span class="trow-sub">{{template "task-context" .}}{{if .Overdue}}<span class="pill pill-bad">{{late .DaysLate}}</span>{{end}}{{if eq $.Data.Info.Tab "shipped"}}<span class="mono">Done {{date .CompletedAt}}</span>{{if .Delivery}}<span class="pill {{deliveryclass .Task}}">{{.Delivery}}</span>{{end}}{{end}}</span>
-    </div>
-    {{template "task-edit" .}}
-  </li>{{end}}
-</ul>
+{{if .HasTasks}}
+<div class="task-groups">
+  {{range .Groups}}<section class="task-group">
+    {{if .Name}}<div class="task-group-head">
+      <h2>{{.Name}}</h2>
+      {{if .HasStats}}
+        {{if .ProjectID}}<span class="progress" aria-label="{{.PctDone}}% done"><span style="width:{{.PctDone}}%"></span></span>{{end}}
+        <span class="task-group-stats">{{if .ProjectID}}{{.PctDone}}% done &middot; {{end}}{{.Open}} open &middot; {{if .Late}}<span class="late">{{.Late}} late</span>{{else}}0 late{{end}}</span>
+        <span class="spacer"></span>
+        {{if .ProjectID}}<a class="task-group-open" href="/projects/{{.ProjectID}}">Open project</a>{{end}}
+      {{else}}
+        <span class="task-group-stats{{if .IsLate}} late{{end}}">{{len .Tasks}}</span>
+      {{end}}
+    </div>{{end}}
+    <ul class="task-list">
+      {{range .Tasks}}{{template "task-row" .}}{{end}}
+    </ul>
+  </section>{{end}}
+</div>
+
+<form id="bulk-form" class="bulk-bar" method="post" action="/tasks/bulk" data-quick hidden>
+  <input type="hidden" name="next" value="{{.Here}}">
+  <span class="bulk-count" data-bulk-count>0 selected</span>
+  <span class="bulk-sep" aria-hidden="true">&middot;</span>
+  <select name="owner" aria-label="Bulk owner">
+    <option value="">Owner</option>
+    <option value="0">No owner</option>
+    {{range .Owners}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+  </select>
+  <input type="date" name="due" aria-label="Bulk due date" title="Due date">
+  <select name="priority" aria-label="Bulk priority">
+    <option value="">Priority</option>
+    <option value="0">No priority</option>
+    {{range priorities}}<option value="{{.}}">{{priority .}}</option>{{end}}
+  </select>
+  <select name="project" aria-label="Bulk project">
+    <option value="">Project</option>
+    <option value="0">No project</option>
+    {{range .Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+  </select>
+  <button class="btn btn-sm btn-primary" name="status" value="done">Finish</button>
+  <button class="btn btn-sm no-js" type="submit">Apply</button>
+  <button class="btn btn-sm btn-ghost js-only" type="button" data-bulk-clear aria-label="Clear selection">&times;</button>
+</form>
 {{else}}
 <div class="empty card">
   {{if gt .Pager.Page 1}}<p>Nothing more on this page.</p>

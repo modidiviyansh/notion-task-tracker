@@ -42,6 +42,7 @@ type ViewData struct {
 	Path       string // request path
 	URL        string // request path and query, for "return here" fields
 	Search     string // the toolbar search box
+	Unread     int    // unread inbox items
 }
 
 // Views is a set of pages sharing the layout.
@@ -98,6 +99,9 @@ func (v *Views) Render(w http.ResponseWriter, r *http.Request, u *User, name str
 	d := ViewData{
 		Title: p.Title, Nav: p.Nav, User: u, Data: p.Data, Bare: p.Bare,
 		Theme: theme(r), Path: r.URL.Path, URL: r.URL.RequestURI(), Flash: v.app.readFlash(r),
+	}
+	if u != nil && !p.Bare {
+		d.Unread = v.app.unreadInbox(r.Context(), u.ID)
 	}
 	if r.URL.Path == "/tasks" {
 		d.Search = r.URL.Query().Get("q")

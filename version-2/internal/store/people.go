@@ -41,6 +41,10 @@ func (s *Store) UserByName(ctx context.Context, name string) (core.User, error) 
 	if err != nil {
 		return core.User{}, err
 	}
+	return matchUser(users, name)
+}
+
+func matchUser(users []core.User, name string) (core.User, error) {
 	want := nameKey(name)
 	if want == "" {
 		return core.User{}, ErrNotFound

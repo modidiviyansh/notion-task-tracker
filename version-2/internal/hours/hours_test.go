@@ -405,3 +405,55 @@ func TestWeekViewForm(t *testing.T) {
 		t.Error("a bad week does not fall back to this one")
 	}
 }
+
+func TestHoursInbox(t *testing.T) {
+	e := setup(t)
+	mgr := e.AddManager("Sam Manager", "sam@example.com")
+	otherMgr := e.AddManager("Rita Manager", "rita@example.com")
+
+	countInbox := func(uid int64, kind string) int {
+		var n int
+		if err := e.RDB.QueryRow(`SELECT count(*) FROM inbox WHERE user_id = ? AND kind = ?`, uid, kind).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Submitting empty week fails & leaves no notification.
+	e.post(e.Member, "/hours/submit", url.Values{"week": {week}}, "error")
+	if countInbox(e.Admin.ID, "hours_submitted") != 0 {
+		t.Fatal("failed submit created notification")
+	}
+
+	// Member logs time and submits -> Admin & managers notified, not Member.
+	tid := e.task("Work", 0, e.Member, mgr)
+	e.post(e.Member, "/hours", entryForm(tid, today, "1", ""), "ok")
+	e.post(e.Member, "/hours/submit", url.Values{"week": {week}}, "ok")
+	if countInbox(e.Admin.ID, "hours_submitted") != 1 || countInbox(mgr.ID, "hours_submitted") != 1 ||
+		countInbox(otherMgr.ID, "hours_submitted") != 1 || countInbox(e.Member.ID, "hours_submitted") != 0 {
+		t.Fatal("hours_submitted recipients wrong")
+	}
+
+	// Manager sends back -> Member gets hours_rejected.
+	review := "/hours/approvals/" + strconv.FormatInt(e.Member.ID, 10) + "/" + week
+	sub1 := e.submittedAt(e.Member)
+	e.post(mgr, review+"/reject", url.Values{"note": {"Add note"}, "submitted_at": {sub1}}, "ok")
+	if countInbox(e.Member.ID, "hours_rejected") != 1 {
+		t.Fatal("member did not get hours_rejected")
+	}
+
+	// Member resubmits, Admin approves -> Member gets hours_approved.
+	e.post(e.Member, "/hours/submit", url.Values{"week": {week}}, "ok")
+	sub2 := e.submittedAt(e.Member)
+	e.post(e.Admin, review+"/approve", url.Values{"submitted_at": {sub2}}, "ok")
+	if countInbox(e.Member.ID, "hours_approved") != 1 || countInbox(e.Admin.ID, "hours_approved") != 0 {
+		t.Fatal("hours_approved recipients wrong")
+	}
+
+	// Manager submits -> ONLY Admin gets hours_submitted (never otherMgr or self).
+	e.post(mgr, "/hours", entryForm(tid, today, "2", ""), "ok")
+	e.post(mgr, "/hours/submit", url.Values{"week": {week}}, "ok")
+	if countInbox(e.Admin.ID, "hours_submitted") != 3 || countInbox(otherMgr.ID, "hours_submitted") != 2 || countInbox(mgr.ID, "hours_submitted") != 2 {
+		t.Fatal("manager submit notified non-decider")
+	}
+}

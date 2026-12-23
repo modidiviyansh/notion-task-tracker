@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -208,12 +209,44 @@ func prepareTask(u *core.User, n NewTask) (NewTask, []int64, error) {
 	return n, people, nil
 }
 
-func insertTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now time.Time, n NewTask, people []int64) (int64, error) {
+type urgentAlert struct {
+	TaskID int64
+	Title  string
+	Owners []string
+}
+
+func userNames(ctx context.Context, q Querier, ids []int64) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	in, args := marks(ids)
+	return collect(ctx, q, func(r *sql.Rows, s *string) error { return r.Scan(s) },
+		`SELECT name FROM users WHERE id IN (`+in+`) ORDER BY name COLLATE NOCASE, id`, args...)
+}
+
+func (s *Store) sendUrgentAlert(ctx context.Context, a urgentAlert) {
+	owner := "no owner"
+	if len(a.Owners) > 0 {
+		owner = strings.Join(a.Owners[:min(len(a.Owners), 3)], ", ")
+		if len(a.Owners) > 3 {
+			owner += fmt.Sprintf(" +%d", len(a.Owners)-3)
+		}
+	}
+	title := []rune(a.Title)
+	if len(title) > 80 {
+		title = append(title[:79], '…')
+	}
+	msg := fmt.Sprintf("*Urgent task assigned:* <%s/tasks/%d|%s> %s (%s)",
+		s.app.Config.BaseURL, a.TaskID, core.Key(a.TaskID), core.ChatEscape(string(title)), core.ChatEscape(owner))
+	s.app.Chat(context.WithoutCancel(ctx), msg)
+}
+
+func (s *Store) insertTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now time.Time, n NewTask, people []int64) (int64, *urgentAlert, error) {
 	var parentProject int64
 	if n.ParentID != 0 {
 		var err error
 		if parentProject, err = checkParent(ctx, tx, u, n.ParentID); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 	}
 	if n.DedupeWithin > 0 {
@@ -222,14 +255,14 @@ func insertTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now time.Time, 
 			AND title = ? AND COALESCE(parent_id,0) = ? ORDER BY id DESC LIMIT 1`,
 			u.ID, core.Stamp(now.Add(-n.DedupeWithin)), n.Title, n.ParentID).Scan(&id)
 		if !errors.Is(err, sql.ErrNoRows) {
-			return id, err // found (nil) or failed
+			return id, nil, err // found (nil) or failed
 		}
 	}
 	project := n.ProjectID
 	if project == 0 {
 		project = parentProject
 	} else if err := checkProject(ctx, tx, project); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	completed := ""
 	if n.Status == "done" {
@@ -241,16 +274,31 @@ func insertTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now time.Time, 
 		null(project), null(n.ParentID), n.Title, n.Body, n.Status, n.Priority, null(n.DueDate),
 		null(completed), u.ID, u.ID, core.Stamp(now), core.Stamp(now), n.Source)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if err := addAssignees(ctx, tx, id, people, nil); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return id, nil
+	for _, pid := range people {
+		if err := s.app.Notify(ctx, tx, core.InboxItem{
+			UserID: pid, ActorID: u.ID, Kind: "task_assigned", TaskID: id,
+		}); err != nil {
+			return 0, nil, err
+		}
+	}
+	var alert *urgentAlert
+	if n.Priority == 1 && len(people) > 0 {
+		owners, err := userNames(ctx, tx, people)
+		if err != nil {
+			return 0, nil, err
+		}
+		alert = &urgentAlert{TaskID: id, Title: n.Title, Owners: owners}
+	}
+	return id, alert, nil
 }
 
 // Create adds a task and returns its id.
@@ -279,19 +327,26 @@ func (s *Store) CreateMany(ctx context.Context, u *core.User, items []NewTask) (
 		}
 	}
 	ids := make([]int64, len(items))
+	var alerts []urgentAlert
 	err := s.app.Tx(ctx, func(tx *sql.Tx) error {
 		now := s.app.Now()
 		for i := range prepared {
-			id, err := insertTaskTx(ctx, tx, u, now, prepared[i], people[i])
+			id, alert, err := s.insertTaskTx(ctx, tx, u, now, prepared[i], people[i])
 			if err != nil {
 				return err
 			}
 			ids[i] = id
+			if alert != nil {
+				alerts = append(alerts, *alert)
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	for _, a := range alerts {
+		s.sendUrgentAlert(ctx, a)
 	}
 	return ids, nil
 }
@@ -310,7 +365,8 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 	if !writer(u) {
 		return ErrForbidden
 	}
-	return s.app.Tx(ctx, func(tx *sql.Tx) error {
+	var alert *urgentAlert
+	err := s.app.Tx(ctx, func(tx *sql.Tx) error {
 		vis, args := Visible(u, "t")
 		var title, body, status, due, completed, reopened string
 		var priority int
@@ -358,6 +414,7 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 		set := func(column string, value any) {
 			sets, values = append(sets, column+" = ?"), append(values, value)
 		}
+		finalTitle, finalPriority := title, priority
 		if p.Title != nil {
 			v, err := checkTitle(*p.Title)
 			if err != nil {
@@ -365,6 +422,7 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 			}
 			if v != title {
 				set("title", v)
+				finalTitle = v
 			}
 		}
 		if p.Body != nil {
@@ -398,6 +456,7 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 				return err
 			}
 			set("priority", *p.Priority)
+			finalPriority = *p.Priority
 		}
 		if p.DueDate != nil && *p.DueDate != due {
 			if err := checkDue(*p.DueDate); err != nil {
@@ -419,6 +478,8 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 		}
 
 		reassigned := false
+		var added []int64
+		var finalPeople []int64
 		if p.Assignees != nil || p.Owner != nil {
 			current, err := collect(ctx, tx, scanID,
 				`SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id`, id)
@@ -442,6 +503,17 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 					return err
 				}
 				reassigned = true
+				finalPeople = people
+				for _, pid := range people {
+					if !slices.Contains(current, pid) {
+						if err := s.app.Notify(ctx, tx, core.InboxItem{
+							UserID: pid, ActorID: u.ID, Kind: "task_assigned", TaskID: id,
+						}); err != nil {
+							return err
+						}
+						added = append(added, pid)
+					}
+				}
 			}
 		}
 
@@ -450,9 +522,22 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 		}
 		set("updated_by", u.ID)
 		set("updated_at", core.Stamp(s.app.Now()))
-		_, err = tx.ExecContext(ctx, `UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, append(values, id)...)
-		return err
+		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, append(values, id)...); err != nil {
+			return err
+		}
+		if len(added) > 0 && finalPriority == 1 {
+			owners, err := userNames(ctx, tx, finalPeople)
+			if err != nil {
+				return err
+			}
+			alert = &urgentAlert{TaskID: id, Title: finalTitle, Owners: owners}
+		}
+		return nil
 	})
+	if err == nil && alert != nil {
+		s.sendUrgentAlert(ctx, *alert)
+	}
+	return err
 }
 
 // checkMove guards a change of task id's parent (either end may be 0).

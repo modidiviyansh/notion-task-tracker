@@ -515,12 +515,16 @@ func (h *handler) submit(w http.ResponseWriter, r *http.Request, u *core.User) {
 			if entries == 0 {
 				return refusal("Log some hours before you submit the week.")
 			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO timesheets (user_id, week_start, status, submitted_at)
+			if _, err := tx.ExecContext(ctx, `INSERT INTO timesheets (user_id, week_start, status, submitted_at)
 				VALUES (?,?,'submitted',?)
 				ON CONFLICT (user_id, week_start) DO UPDATE SET status = 'submitted', note = '',
 					submitted_at = excluded.submitted_at, decided_by = NULL, decided_at = NULL`,
-				u.ID, week, core.Stamp(h.app.Now()))
-			return err
+				u.ID, week, core.Stamp(h.app.Now())); err != nil {
+				return err
+			}
+			return h.app.NotifyDeciders(ctx, tx, u.ID, core.InboxItem{
+				Kind: "hours_submitted", WeekStart: week, WeekUser: u.ID,
+			})
 		})
 	}
 	h.done(w, r, u, back, "Week submitted. It is locked while it waits for approval.", err)

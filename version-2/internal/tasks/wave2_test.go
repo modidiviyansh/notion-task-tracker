@@ -335,3 +335,37 @@ func TestPanelScript(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+func TestAssignmentInboxAndChatPaths(t *testing.T) {
+	e := setup(t)
+	unread := func(userID int64) int {
+		var n int
+		if err := e.RDB.QueryRow(`SELECT count(*) FROM inbox WHERE user_id = ? AND kind = 'task_assigned'`, userID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// 1. Web form: Admin assigns urgent task to Member.
+	e.post(e.Admin, "/tasks", url.Values{
+		"title": {"Urgent web task"}, "status": {"todo"}, "priority": {"1"},
+		"assignee": {id64(e.Member.ID)}, "was_assignees": {id64(e.Admin.ID)},
+	}, http.StatusSeeOther)
+	if unread(e.Member.ID) != 1 || unread(e.Admin.ID) != 0 || len(e.Chats()) != 1 {
+		t.Fatalf("web form: member=%d admin=%d chats=%v", unread(e.Member.ID), unread(e.Admin.ID), e.Chats())
+	}
+
+	// 2. UpAdd: Member assigns urgent task to Other.
+	e.post(e.Member, "/tasks/quick", url.Values{"text": {"Urgent quick task p1 @omar"}}, http.StatusSeeOther)
+	if unread(e.Other.ID) != 1 || unread(e.Member.ID) != 1 || len(e.Chats()) != 2 {
+		t.Fatalf("upadd: other=%d member=%d chats=%v", unread(e.Other.ID), unread(e.Member.ID), e.Chats())
+	}
+
+	// 3. /set (also used by board cards): Admin reassigns task 1 to Other.
+	e.post(e.Admin, "/tasks/1/set", url.Values{
+		"field": {"assignee"}, "value": {id64(e.Other.ID)}, "next": {"/board"},
+	}, http.StatusSeeOther)
+	if unread(e.Other.ID) != 2 || len(e.Chats()) != 3 {
+		t.Fatalf("/set from board: other=%d chats=%v", unread(e.Other.ID), e.Chats())
+	}
+}

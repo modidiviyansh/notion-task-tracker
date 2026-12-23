@@ -45,7 +45,7 @@ func TestSchemaAndSearch(t *testing.T) {
 	env := coretest.New(t)
 	for _, table := range []string{"users", "login_codes", "sessions", "projects", "tasks", "task_assignees", "comments",
 		"task_links", "docs", "doc_revisions", "doc_tasks", "docs_fts", "tasks_fts", "time_entries", "timesheets",
-		"leave_requests", "notices", "app_links", "oauth_grants", "oauth_codes", "oauth_tokens", "job_runs"} {
+		"leave_requests", "notices", "app_links", "oauth_grants", "oauth_codes", "oauth_tokens", "job_runs", "inbox"} {
 		if count(t, env, `SELECT count(*) FROM sqlite_master WHERE name = ?`, table) != 1 {
 			t.Errorf("table %s is missing", table)
 		}

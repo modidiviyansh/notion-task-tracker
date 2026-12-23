@@ -42,6 +42,7 @@ type ViewData struct {
 	Path       string // request path
 	URL        string // request path and query, for "return here" fields
 	Search     string // the toolbar search box
+	Unread     int    // unread inbox items
 }
 
 // Views is a set of pages sharing the layout.
@@ -98,6 +99,9 @@ func (v *Views) Render(w http.ResponseWriter, r *http.Request, u *User, name str
 	d := ViewData{
 		Title: p.Title, Nav: p.Nav, User: u, Data: p.Data, Bare: p.Bare,
 		Theme: theme(r), Path: r.URL.Path, URL: r.URL.RequestURI(), Flash: v.app.readFlash(r),
+	}
+	if u != nil && !p.Bare {
+		d.Unread = v.app.unreadInbox(r.Context(), u.ID)
 	}
 	if r.URL.Path == "/tasks" {
 		d.Search = r.URL.Query().Get("q")
@@ -159,17 +163,46 @@ func (a *App) FlashCookieName() string {
 	return "__Host-updesk_flash"
 }
 
+const maxFlashCookie = 3800 // keep name=value comfortably under the 4096-byte browser limit
+
+func (u Undo) encodedQuery() string {
+	return url.Values{
+		"task":  {strconv.FormatInt(u.Task, 10)},
+		"field": {u.Field},
+		"value": {u.Value},
+		"from":  {u.From},
+		"next":  {u.Next},
+	}.Encode()
+}
+
+func (a *App) flashEncodedLen(head, message string) int {
+	if len(message) > 500 {
+		message = strings.ToValidUTF8(message[:500], "")
+	}
+	return base64.RawURLEncoding.EncodedLen(len(head) + 1 + len(message))
+}
+
+// FlashUndoFits reports whether message and u fit inside the flash cookie.
+func (a *App) FlashUndoFits(message string, u Undo) bool {
+	return len(a.FlashCookieName())+1+a.flashEncodedLen("ok\t"+u.encodedQuery(), message) <= maxFlashCookie
+}
+
 // Flash queues a message for the next page this browser renders: set it, then
 // redirect with 303.
 func (a *App) Flash(w http.ResponseWriter, kind, message string) { a.flash(w, kind, message) }
 
 // FlashUndo is Flash "ok" with an Undo button.
 func (a *App) FlashUndo(w http.ResponseWriter, message string, u Undo) {
-	if len(u.Next) > 1000 {
+	head := "ok\t" + u.encodedQuery()
+	if len(u.Next) > 1000 || len(a.FlashCookieName())+1+a.flashEncodedLen(head, message) > maxFlashCookie {
 		u.Next = "" // too long for a cookie: Undo then lands on the task
+		head = "ok\t" + u.encodedQuery()
 	}
-	a.flash(w, "ok\t"+url.Values{"task": {strconv.FormatInt(u.Task, 10)}, "field": {u.Field},
-		"value": {u.Value}, "from": {u.From}, "next": {u.Next}}.Encode(), message)
+	if len(a.FlashCookieName())+1+a.flashEncodedLen(head, message) > maxFlashCookie {
+		a.Flash(w, "ok", message)
+		return
+	}
+	a.flash(w, head, message)
 }
 
 // flash stores the head (the kind, then a tab and the undo, if any), a new line

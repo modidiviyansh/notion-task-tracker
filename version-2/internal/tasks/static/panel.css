@@ -1,0 +1,337 @@
+/* Task side panel. Loaded on every signed-in page alongside app.css. */
+
+.task-panel {
+  display: none;
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 15;
+  width: min(500px, 46vw);
+  background: var(--surface);
+  color: var(--text);
+  border-left: 1px solid var(--line);
+  box-shadow: -12px 0 40px rgba(5, 10, 31, .18);
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.task-panel.is-open {
+  display: flex;
+  animation: panel-in .18s var(--ease);
+}
+
+@keyframes panel-in {
+  from { opacity: 0; transform: translateX(14px); }
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  flex: none;
+}
+
+.panel-head .kicker {
+  margin: 0;
+  min-width: 0;
+}
+
+.panel-head .kicker a {
+  text-decoration: none;
+}
+
+.panel-head .kicker a:hover {
+  text-decoration: underline;
+}
+
+.min-w-0 {
+  min-width: 0;
+}
+
+.panel-close {
+  font-size: 18px;
+  line-height: 1;
+  min-width: 30px;
+  padding-inline: 8px;
+}
+
+.panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.panel-title-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+}
+
+.panel-title {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -.03em;
+  line-height: 1.2;
+  border-color: transparent;
+  background: transparent;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  width: calc(100% + 12px);
+}
+
+.panel-title:hover {
+  border-color: var(--line);
+}
+
+.panel-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.panel-fields select,
+.panel-fields input {
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.panel-fields .is-late,
+.panel-fields .is-urgent {
+  color: var(--bad);
+}
+
+.panel-owners {
+  grid-column: 1 / -1;
+}
+
+.panel-owners summary {
+  cursor: pointer;
+  color: var(--link);
+  padding: 4px 0;
+}
+
+.panel-owners .people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.panel-owners .people label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-weight: 500;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.panel-owners .people label:has(:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  font-weight: 600;
+}
+
+.panel-section {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.panel-heading {
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0 0 8px;
+}
+
+.panel-desc-view {
+  border: 1px dashed transparent;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin: -6px -8px;
+  cursor: text;
+  transition: border-color .15s var(--ease), background .15s var(--ease);
+}
+
+.panel-desc-view:hover,
+.panel-desc-view:focus-visible {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--surface-2) 40%, transparent);
+}
+
+.panel-desc-view a {
+  cursor: pointer;
+}
+
+.panel-desc-edit textarea {
+  font: 13px/1.55 var(--f-mono);
+  min-height: 150px;
+}
+
+.panel-desc-actions {
+  margin-top: 8px;
+}
+
+/* Subtask, comment and hours controls when panel is opened outside UpTasks */
+.task-panel .tick {
+  position: relative;
+  display: block;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  transition: background .15s var(--ease), border-color .15s var(--ease);
+}
+
+.task-panel .tick::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+.task-panel .tick:hover {
+  border-color: var(--ok);
+}
+
+.task-panel .tick.is-on {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+
+.task-panel .tick.is-on::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 2.5px;
+  width: 4px;
+  height: 9px;
+  border: solid var(--surface);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.task-panel .sub.is-done .trow-title {
+  color: var(--muted);
+}
+
+.task-panel .list-row.sub > .trow-title {
+  flex: 1 1 140px;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.task-panel .list-row.sub > .trow-title:hover {
+  color: var(--link);
+}
+
+.task-panel .bar-track {
+  margin-bottom: 8px;
+}
+
+.task-panel .add-sub {
+  margin: 10px 0 0;
+  flex-wrap: nowrap;
+  align-items: flex-end;
+}
+
+.task-panel .sub-input {
+  min-height: 34px;
+  height: 34px;
+  resize: vertical;
+  field-sizing: content;
+  max-height: 180px;
+}
+
+.task-panel .comment {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.task-panel .comment-meta {
+  margin: 0 0 2px;
+}
+
+.task-panel .comment .prose p {
+  white-space: pre-line;
+}
+
+.task-panel .comment-box {
+  min-height: 64px;
+}
+
+.task-panel .log-time {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.task-panel .log-time .wide,
+.task-panel .log-time button {
+  grid-column: 1 / -1;
+}
+
+.task-panel .due.is-late {
+  color: var(--bad);
+  font-weight: 500;
+}
+
+.panel-confirm {
+  padding: 16px;
+}
+
+.panel-confirm h2 {
+  font-size: 18px;
+  margin-bottom: 8px;
+}
+
+.is-panel-active {
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
+/* Beside the list on wide desktops, overlay on mid-width desktops, off on phones. */
+@media (min-width: 1100px) {
+  .shell.has-panel {
+    padding-right: min(500px, 44vw);
+  }
+  .shell.has-panel .task-panel {
+    width: min(500px, 44vw);
+    box-shadow: none;
+  }
+  .shell.has-panel .trow {
+    flex-wrap: wrap;
+    row-gap: 5px;
+  }
+  .shell.has-panel .trow-main {
+    flex-basis: calc(100% - 102px);
+  }
+  .shell.has-panel .trow .edit {
+    flex-basis: 100%;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  }
+}
+
+@media (max-width: 860px) {
+  .task-panel,
+  .task-panel.is-open {
+    display: none;
+  }
+}

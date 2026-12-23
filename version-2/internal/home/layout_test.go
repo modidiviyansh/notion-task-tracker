@@ -31,7 +31,8 @@ func TestStyles(t *testing.T) {
 	has(t, css,
 		".notice.is-expired { border-style: dashed; }", // fading the card made its grey text too faint
 		".link-row .form-row { margin: 0; flex-basis: 260px; }",
-		".list-row .away-name { flex: 1 1 120px; }")
+		".list-row .away-name { flex: 1 1 120px; }",
+		".shell.has-panel .next-grid { grid-template-columns: minmax(0, 1fr); }")
 	exec(t, env, `INSERT INTO leave_requests (user_id, kind, start_date, end_date, status, created_at)
 		VALUES (?, 'casual', '2026-12-22', '2026-12-24', 'approved', '2026-12-01T00:00:00Z')`, env.Other.ID)
 	has(t, body(t, env.Get(env.Member, "/"), http.StatusOK), `class="grow truncate away-name"`)

@@ -6,12 +6,16 @@
 package tasks
 
 import (
+	"crypto/rand"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"html/template"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strconv"
+	"sync"
 
 	"updesk/internal/core"
 	"updesk/internal/store"
@@ -23,10 +27,27 @@ var templateFiles embed.FS
 //go:embed static
 var staticFiles embed.FS
 
+const (
+	maxUndoBytes = 2 << 20 // 2 MiB total heap cap for server-side undo tokens
+	maxUndoCount = 64
+)
+
+type undoEntry struct {
+	userID, taskID int64
+	field          string
+	value, from    string
+	bytes          int
+}
+
 type feature struct {
 	app   *core.App
 	store *store.Store
 	views *core.Views
+
+	undoMu    sync.Mutex
+	undos     map[string]undoEntry
+	undoOrder []string
+	undoBytes int
 }
 
 // Register adds the routes of this feature.
@@ -118,6 +139,50 @@ func returnTo(r *http.Request, fallback string) string {
 		return core.SafeNext(next)
 	}
 	return fallback
+}
+
+func (f *feature) saveUndo(userID, taskID int64, field, value, from string) string {
+	size := len(value) + len(from)
+	if size > maxUndoBytes {
+		return ""
+	}
+	var raw [12]byte
+	_, _ = rand.Read(raw[:])
+	tok := "@undo:" + hex.EncodeToString(raw[:])
+	f.undoMu.Lock()
+	defer f.undoMu.Unlock()
+	if f.undos == nil {
+		f.undos = map[string]undoEntry{}
+	}
+	for len(f.undoOrder) >= maxUndoCount || (len(f.undoOrder) > 0 && f.undoBytes+size > maxUndoBytes) {
+		old := f.undoOrder[0]
+		copy(f.undoOrder, f.undoOrder[1:])
+		f.undoOrder[len(f.undoOrder)-1] = ""
+		f.undoOrder = f.undoOrder[:len(f.undoOrder)-1]
+		if e, ok := f.undos[old]; ok {
+			f.undoBytes -= e.bytes
+			delete(f.undos, old)
+		}
+	}
+	f.undos[tok] = undoEntry{userID: userID, taskID: taskID, field: field, value: value, from: from, bytes: size}
+	f.undoOrder = append(f.undoOrder, tok)
+	f.undoBytes += size
+	return tok
+}
+
+func (f *feature) takeUndo(userID, taskID int64, field, tok string) (value, from string, ok bool) {
+	f.undoMu.Lock()
+	defer f.undoMu.Unlock()
+	e, found := f.undos[tok]
+	if !found || e.userID != userID || e.taskID != taskID || e.field != field {
+		return "", "", false
+	}
+	f.undoBytes -= e.bytes
+	delete(f.undos, tok)
+	if idx := slices.Index(f.undoOrder, tok); idx >= 0 {
+		f.undoOrder = slices.Delete(f.undoOrder, idx, idx+1)
+	}
+	return e.value, e.from, true
 }
 
 func lateLabel(days int) string {

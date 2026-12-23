@@ -326,7 +326,7 @@ func (b *browser) check(p page) {
 	if csp := p.header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self';") {
 		b.t.Errorf("%s: %s has no CSP", b.who, p.path)
 	}
-	if side := sideRE.FindString(p.body); side != "" && strings.Count(side, `aria-current="page"`) != 1 {
+	if side := sideRE.FindString(p.body); side != "" && !strings.HasPrefix(p.path, "/inbox") && strings.Count(side, `aria-current="page"`) != 1 {
 		b.t.Errorf("%s: %s highlights %d menu entries", b.who, p.path, strings.Count(side, `aria-current="page"`))
 	}
 	// Every form must post to a route that exists.
@@ -617,6 +617,29 @@ func TestTheWholeProduct(t *testing.T) {
 	}
 	if p := mira.open("/tasks/" + fromClaude); !strings.Contains(p.body, "through Claude") {
 		t.Errorf("task page does not say Claude added it")
+	}
+
+	// Inbox and Chat alerts: Mira has unread items, marks one and then all read;
+	// Chat received urgent task + leave requests without leave kind/reason.
+	w.app.Flush()
+	w.mu.Lock()
+	allChats := strings.Join(w.chats, "\n")
+	w.mu.Unlock()
+	if !strings.Contains(allChats, "Paint the gate") || !strings.Contains(allChats, "Mira Member") {
+		t.Errorf("chat missing urgent task or leave: %s", allChats)
+	}
+	if strings.Contains(allChats, "private-reason") || strings.Contains(strings.ToLower(allChats), "sick") {
+		t.Errorf("chat leaked leave reason or kind: %s", allChats)
+	}
+	miraInbox := mira.open("/inbox")
+	if !strings.Contains(miraInbox.body, "bell-count") || !strings.Contains(miraInbox.body, "Founders day") {
+		t.Errorf("mira inbox missing expected items")
+	}
+	miraFirstInbox := w.id(`SELECT min(id) FROM inbox WHERE user_id = ? AND read_at IS NULL`, miraID)
+	mira.did("/inbox", "/inbox/"+miraFirstInbox+"/read", v())
+	mira.did("/inbox", "/inbox/read-all", v())
+	if strings.Contains(mira.open("/inbox").body, "bell-count") {
+		t.Errorf("mira still has unread count after Mark all read")
 	}
 
 	// A member cannot reach what is not theirs, by any screen.

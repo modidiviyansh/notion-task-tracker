@@ -385,3 +385,29 @@ func TestManageLinks(t *testing.T) {
 		t.Errorf("%d links", n)
 	}
 }
+
+func TestNoticeInbox(t *testing.T) {
+	env := setup(t)
+	exec(t, env, `INSERT INTO users (email, name, role, active, created_at) VALUES ('gone@example.com', 'Gone', 'member', 0, ?)`, "2026-12-01T00:00:00Z")
+
+	// Refused notice leaves no inbox rows.
+	body(t, env.Post(env.Admin, "/notices", url.Values{"title": {""}, "body": {"x"}}), http.StatusBadRequest)
+	if n := count(t, env, `SELECT count(*) FROM inbox`); n != 0 {
+		t.Fatalf("refused notice created %d inbox rows", n)
+	}
+
+	// Valid notice notifies active members, not poster and not inactive user.
+	body(t, env.Post(env.Admin, "/notices", url.Values{"title": {"Team lunch"}, "body": {"Friday"}}), http.StatusSeeOther)
+	if got := count(t, env, `SELECT count(*) FROM inbox WHERE kind = 'notice' AND user_id = ?`, env.Member.ID); got != 1 {
+		t.Errorf("member notice count = %d", got)
+	}
+	if got := count(t, env, `SELECT count(*) FROM inbox WHERE kind = 'notice' AND user_id = ?`, env.Other.ID); got != 1 {
+		t.Errorf("other notice count = %d", got)
+	}
+	if got := count(t, env, `SELECT count(*) FROM inbox WHERE user_id = ?`, env.Admin.ID); got != 0 {
+		t.Errorf("poster notified: %d", got)
+	}
+	if got := count(t, env, `SELECT count(*) FROM inbox WHERE kind = 'notice'`); got != 2 {
+		t.Errorf("total notice rows = %d, want 2 (inactive user must not get one)", got)
+	}
+}

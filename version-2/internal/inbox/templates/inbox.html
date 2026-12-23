@@ -1,0 +1,60 @@
+{{define "head"}}<link rel="stylesheet" href="{{asset "inbox/inbox.css"}}"><script src="{{asset "inbox/inbox.js"}}" defer></script>{{end}}
+
+{{define "content"}}
+{{with .Data}}
+<header class="page-head">
+  <div><p class="kicker">Inbox</p><h1>Stay caught <em>up.</em></h1></div>
+  {{if .Unread}}<form method="post" action="/inbox/read-all" data-quick>
+    <input type="hidden" name="next" value="{{$.URL}}">
+    <button class="btn btn-primary">Mark all read</button>
+  </form>{{end}}
+</header>
+
+{{if .Items}}
+<section class="card">
+  <ul class="list">
+    {{range .Items}}<li class="list-row inbox-row{{if .Unread}} is-unread{{end}}">
+      <span class="inbox-dot" aria-hidden="true"></span>
+      <div class="inbox-body">
+        <p class="inbox-text">
+          {{if eq .Kind "task_assigned"}}
+            {{.Actor}} assigned {{if .TaskVisible}}<a href="{{.Link}}"><span class="key">{{taskkey .TaskID}}</span> {{.TaskTitle}}</a>{{else}}<span class="muted">a task no longer shared with you</span>{{end}} to you.
+          {{else if eq .Kind "task_comment"}}
+            {{.Actor}} commented on {{if .TaskVisible}}<a href="{{.Link}}"><span class="key">{{taskkey .TaskID}}</span> {{.TaskTitle}}</a>{{else}}<span class="muted">a task no longer shared with you</span>{{end}}.
+          {{else if eq .Kind "task_mention"}}
+            {{.Actor}} mentioned you on {{if .TaskVisible}}<a href="{{.Link}}"><span class="key">{{taskkey .TaskID}}</span> {{.TaskTitle}}</a>{{else}}<span class="muted">a task no longer shared with you</span>{{end}}.
+          {{else if eq .Kind "leave_asked"}}
+            {{.Actor}} asked for <a href="{{.Link}}">leave{{if .LeaveDates}} ({{.LeaveDates}}){{end}}</a>.
+          {{else if eq .Kind "leave_approved"}}
+            {{.Actor}} approved your <a href="{{.Link}}">leave{{if .LeaveDates}} ({{.LeaveDates}}){{end}}</a>.
+          {{else if eq .Kind "leave_rejected"}}
+            {{.Actor}} rejected your <a href="{{.Link}}">leave{{if .LeaveDates}} ({{.LeaveDates}}){{end}}</a>.
+          {{else if eq .Kind "hours_submitted"}}
+            {{.Actor}} submitted <a href="{{.Link}}">hours for week of {{date .WeekStart}}</a>.
+          {{else if eq .Kind "hours_approved"}}
+            {{.Actor}} approved your <a href="{{.Link}}">hours for week of {{date .WeekStart}}</a>.
+          {{else if eq .Kind "hours_rejected"}}
+            {{.Actor}} sent back your <a href="{{.Link}}">hours for week of {{date .WeekStart}}</a>.
+          {{else if eq .Kind "notice"}}
+            {{.Actor}} posted a notice: <a href="{{.Link}}">{{.NoticeTitle}}</a>.
+          {{end}}
+        </p>
+        <p class="inbox-meta muted mono">{{datetime .CreatedAt}}</p>
+      </div>
+      {{if .Unread}}<form method="post" action="/inbox/{{.ID}}/read" data-quick>
+        <input type="hidden" name="next" value="{{$.URL}}">
+        <button class="btn btn-sm btn-ghost">Mark read</button>
+      </form>{{end}}
+    </li>{{end}}
+  </ul>
+  {{template "pager" .Pager}}
+</section>
+{{else}}
+<section class="card empty">
+  <p class="kicker">Inbox</p>
+  <h2>All caught up.</h2>
+  <p>Nothing new right now.</p>
+</section>
+{{end}}
+{{end}}
+{{end}}

@@ -54,6 +54,18 @@ func (a *App) Chat(ctx context.Context, text string) {
 	}
 }
 
+// ChatAsync posts text to the Google Chat space without blocking the caller.
+// Pending posts are awaited by Flush, Close and Serve shutdown.
+func (a *App) ChatAsync(text string) {
+	a.sends.Add(1)
+	go func() {
+		defer a.sends.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		a.Chat(ctx, text)
+	}()
+}
+
 // ChatEscape stops typed text from becoming a link or an @all mention.
 func ChatEscape(s string) string {
 	return strings.NewReplacer("<", "‹", ">", "›").Replace(s)

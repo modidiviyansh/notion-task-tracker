@@ -166,7 +166,7 @@ func TestFeatureViews(t *testing.T) {
 	if strings.Contains(body, "UpTeam") || !strings.Contains(env.Get(env.Admin, "/a").Body.String(), "UpTeam") {
 		t.Error("UpTeam belongs to admins only")
 	}
-	if strings.Contains(body, "onclick=") || strings.Count(body, "<script") != 2 {
+	if strings.Contains(body, "onclick=") || strings.Count(body, "<script") != strings.Count(body, "<script src=") {
 		t.Error("only external scripts are allowed")
 	}
 	if got := env.Get(nil, "/frag").Body.String(); got != "<li>&lt;i&gt;</li>" {
@@ -216,4 +216,44 @@ func TestStaticThemeAndPWA(t *testing.T) {
 	if !strings.Contains(env.Serve(r).Body.String(), `data-theme="dark"`) {
 		t.Error("theme cookie not applied")
 	}
+}
+
+func TestFlashUndoCookieSizeGuard(t *testing.T) {
+	env := coretest.New(t)
+	env.Page("POST /oversized-next", func(w http.ResponseWriter, r *http.Request, u *core.User) {
+		env.FlashUndo(w, "UP-1 updated.", core.Undo{
+			Task: 1, Field: "title", Value: "A", From: "B",
+			Next: "/tasks?q=" + strings.Repeat("अ", 400),
+		})
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+	})
+	env.Page("POST /oversized-value", func(w http.ResponseWriter, r *http.Request, u *core.User) {
+		env.FlashUndo(w, "UP-1 updated.", core.Undo{
+			Task: 1, Field: "title", Value: strings.Repeat("अ", 500), From: "B", Next: "/tasks",
+		})
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+	})
+	env.Page("GET /check", func(w http.ResponseWriter, r *http.Request, u *core.User) {
+		env.Views(fstest.MapFS{"p.html": {Data: []byte(`{{define "content"}}ok{{end}}`)}}, "p.html").Render(w, r, u, "p.html", core.Page{})
+	})
+
+	check := func(path string, wantUndo bool) {
+		t.Helper()
+		res := env.Post(env.Member, path, nil)
+		cs := res.Result().Cookies()
+		if len(cs) != 1 || len(cs[0].Name)+1+len(cs[0].Value) > 3800 {
+			t.Fatalf("%s: cookie too large or missing: %v", path, cs)
+		}
+		r := env.Request(env.Member, "GET", "/check", nil)
+		r.AddCookie(cs[0])
+		body := env.Serve(r).Body.String()
+		if !strings.Contains(body, "UP-1 updated.") {
+			t.Errorf("%s: confirmation vanished: %s", path, body)
+		}
+		if hasUndo := strings.Contains(body, "<div data-undo "); hasUndo != wantUndo {
+			t.Errorf("%s: hasUndo = %v, want %v", path, hasUndo, wantUndo)
+		}
+	}
+	check("/oversized-next", true)
+	check("/oversized-value", false)
 }

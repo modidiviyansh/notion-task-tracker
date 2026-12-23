@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -171,20 +172,17 @@ func addAssignees(ctx context.Context, tx *sql.Tx, task int64, people, keep []in
 	return nil
 }
 
-// Create adds a task and returns its id.
-func (s *Store) Create(ctx context.Context, u *core.User, n NewTask) (int64, error) {
-	if !writer(u) {
-		return 0, ErrForbidden
-	}
+// prepareTask validates and normalizes a NewTask before opening a transaction.
+func prepareTask(u *core.User, n NewTask) (NewTask, []int64, error) {
 	var err error
 	if n.Title, err = checkTitle(n.Title); err != nil {
-		return 0, err
+		return n, nil, err
 	}
 	if strings.TrimSpace(n.Body) == "" {
 		n.Body = BodyTemplate
 	}
 	if n.Body, err = checkBody(n.Body); err != nil {
-		return 0, err
+		return n, nil, err
 	}
 	if n.Status == "" {
 		n.Status = "todo"
@@ -193,67 +191,184 @@ func (s *Store) Create(ctx context.Context, u *core.User, n NewTask) (int64, err
 		n.Source = "web"
 	}
 	if n.Source != "web" && n.Source != "claude" {
-		return 0, InputError("Unknown source.")
+		return n, nil, InputError("Unknown source.")
 	}
 	if err := checkStatus(n.Status); err != nil {
-		return 0, err
+		return n, nil, err
 	}
 	if err := checkPriority(n.Priority); err != nil {
-		return 0, err
+		return n, nil, err
 	}
 	if err := checkDue(n.DueDate); err != nil {
-		return 0, err
+		return n, nil, err
 	}
 	people := []int64{u.ID}
 	if n.Assignees != nil {
 		people = tidy(n.Assignees)
 	}
+	return n, people, nil
+}
 
-	var id int64
-	err = s.app.Tx(ctx, func(tx *sql.Tx) error {
-		now := s.app.Now()
-		var parentProject int64
-		if n.ParentID != 0 {
-			var err error
-			if parentProject, err = checkParent(ctx, tx, u, n.ParentID); err != nil {
-				return err
-			}
+type urgentAlert struct {
+	TaskID int64
+	Title  string
+	Owners []string
+}
+
+func userNames(ctx context.Context, q Querier, ids []int64) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	in, args := marks(ids)
+	return collect(ctx, q, func(r *sql.Rows, s *string) error { return r.Scan(s) },
+		`SELECT name FROM users WHERE id IN (`+in+`) ORDER BY name COLLATE NOCASE, id`, args...)
+}
+
+func formatUrgentLine(a urgentAlert) string {
+	owner := "no owner"
+	if len(a.Owners) > 0 {
+		owner = strings.Join(a.Owners[:min(len(a.Owners), 3)], ", ")
+		if len(a.Owners) > 3 {
+			owner += fmt.Sprintf(" +%d", len(a.Owners)-3)
 		}
-		if n.DedupeWithin > 0 {
-			err := tx.QueryRowContext(ctx, `SELECT id FROM tasks WHERE created_by = ? AND created_at >= ?
-				AND title = ? AND COALESCE(parent_id,0) = ? ORDER BY id DESC LIMIT 1`,
-				u.ID, core.Stamp(now.Add(-n.DedupeWithin)), n.Title, n.ParentID).Scan(&id)
-			if !errors.Is(err, sql.ErrNoRows) {
-				return err // found (nil) or failed
-			}
+	}
+	title := []rune(a.Title)
+	if len(title) > 80 {
+		title = append(title[:79], '…')
+	}
+	return core.ChatEscape(string(title)) + " (" + core.ChatEscape(owner) + ")"
+}
+
+func (s *Store) sendUrgentAlerts(alerts []urgentAlert) {
+	if len(alerts) == 0 {
+		return
+	}
+	if len(alerts) == 1 {
+		a := alerts[0]
+		msg := fmt.Sprintf("*Urgent task assigned:* <%s/tasks/%d|%s> %s",
+			s.app.Config.BaseURL, a.TaskID, core.Key(a.TaskID), formatUrgentLine(a))
+		s.app.ChatAsync(msg)
+		return
+	}
+	const maxBatchLines = 15
+	var b strings.Builder
+	fmt.Fprintf(&b, "*%d urgent tasks assigned:*\n", len(alerts))
+	for _, a := range alerts[:min(len(alerts), maxBatchLines)] {
+		fmt.Fprintf(&b, "• <%s/tasks/%d|%s> %s\n",
+			s.app.Config.BaseURL, a.TaskID, core.Key(a.TaskID), formatUrgentLine(a))
+	}
+	if more := len(alerts) - maxBatchLines; more > 0 {
+		fmt.Fprintf(&b, "and %d more\n", more)
+	}
+	s.app.ChatAsync(strings.TrimSpace(b.String()))
+}
+
+func (s *Store) insertTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now time.Time, n NewTask, people []int64) (int64, *urgentAlert, error) {
+	var parentProject int64
+	if n.ParentID != 0 {
+		var err error
+		if parentProject, err = checkParent(ctx, tx, u, n.ParentID); err != nil {
+			return 0, nil, err
 		}
-		project := n.ProjectID
-		if project == 0 {
-			project = parentProject
-		} else if err := checkProject(ctx, tx, project); err != nil {
-			return err
+	}
+	if n.DedupeWithin > 0 {
+		var id int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM tasks WHERE created_by = ? AND created_at >= ?
+			AND title = ? AND COALESCE(parent_id,0) = ? ORDER BY id DESC LIMIT 1`,
+			u.ID, core.Stamp(now.Add(-n.DedupeWithin)), n.Title, n.ParentID).Scan(&id)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return id, nil, err // found (nil) or failed
 		}
-		completed := ""
-		if n.Status == "done" {
-			completed = core.Stamp(now)
+	}
+	project := n.ProjectID
+	if project == 0 {
+		project = parentProject
+	} else if err := checkProject(ctx, tx, project); err != nil {
+		return 0, nil, err
+	}
+	completed := ""
+	if n.Status == "done" {
+		completed = core.Stamp(now)
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (project_id, parent_id, title, body, status, priority,
+			due_date, completed_at, created_by, updated_by, created_at, updated_at, source)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		null(project), null(n.ParentID), n.Title, n.Body, n.Status, n.Priority, null(n.DueDate),
+		null(completed), u.ID, u.ID, core.Stamp(now), core.Stamp(now), n.Source)
+	if err != nil {
+		return 0, nil, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := addAssignees(ctx, tx, id, people, nil); err != nil {
+		return 0, nil, err
+	}
+	for _, pid := range people {
+		if err := s.app.Notify(ctx, tx, core.InboxItem{
+			UserID: pid, ActorID: u.ID, Kind: "task_assigned", TaskID: id,
+		}); err != nil {
+			return 0, nil, err
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO tasks (project_id, parent_id, title, body, status, priority,
-				due_date, completed_at, created_by, updated_by, created_at, updated_at, source)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			null(project), null(n.ParentID), n.Title, n.Body, n.Status, n.Priority, null(n.DueDate),
-			null(completed), u.ID, u.ID, core.Stamp(now), core.Stamp(now), n.Source)
+	}
+	var alert *urgentAlert
+	if n.Priority == 1 && len(people) > 0 {
+		owners, err := userNames(ctx, tx, people)
 		if err != nil {
-			return err
+			return 0, nil, err
 		}
-		if id, err = res.LastInsertId(); err != nil {
-			return err
-		}
-		return addAssignees(ctx, tx, id, people, nil)
-	})
+		alert = &urgentAlert{TaskID: id, Title: n.Title, Owners: owners}
+	}
+	return id, alert, nil
+}
+
+// Create adds a task and returns its id.
+func (s *Store) Create(ctx context.Context, u *core.User, n NewTask) (int64, error) {
+	ids, err := s.CreateMany(ctx, u, []NewTask{n})
 	if err != nil {
 		return 0, err
 	}
-	return id, nil
+	return ids[0], nil
+}
+
+// CreateMany adds several tasks atomically in one transaction and returns their ids.
+func (s *Store) CreateMany(ctx context.Context, u *core.User, items []NewTask) ([]int64, error) {
+	if !writer(u) {
+		return nil, ErrForbidden
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	prepared := make([]NewTask, len(items))
+	people := make([][]int64, len(items))
+	for i, n := range items {
+		var err error
+		if prepared[i], people[i], err = prepareTask(u, n); err != nil {
+			return nil, err
+		}
+	}
+	ids := make([]int64, len(items))
+	var alerts []urgentAlert
+	err := s.app.Tx(ctx, func(tx *sql.Tx) error {
+		now := s.app.Now()
+		for i := range prepared {
+			id, alert, err := s.insertTaskTx(ctx, tx, u, now, prepared[i], people[i])
+			if err != nil {
+				return err
+			}
+			ids[i] = id
+			if alert != nil {
+				alerts = append(alerts, *alert)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.sendUrgentAlerts(alerts)
+	return ids, nil
 }
 
 // SetStatus moves a task, as on the board.
@@ -270,7 +385,8 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 	if !writer(u) {
 		return ErrForbidden
 	}
-	return s.app.Tx(ctx, func(tx *sql.Tx) error {
+	var alert *urgentAlert
+	err := s.app.Tx(ctx, func(tx *sql.Tx) error {
 		vis, args := Visible(u, "t")
 		var title, body, status, due, completed, reopened string
 		var priority int
@@ -286,8 +402,9 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 			return err
 		}
 		if was := p.IfStill; was != nil {
-			if was.Status != nil && *was.Status != status || was.Priority != nil && *was.Priority != priority ||
-				was.DueDate != nil && *was.DueDate != due {
+			if was.Title != nil && *was.Title != title || was.Body != nil && *was.Body != body ||
+				was.Status != nil && *was.Status != status || was.Priority != nil && *was.Priority != priority ||
+				was.DueDate != nil && *was.DueDate != due || was.ProjectID != nil && *was.ProjectID != project {
 				return ErrChanged
 			}
 			if was.Owner != nil {
@@ -300,6 +417,16 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 					return ErrChanged
 				}
 			}
+			if was.Assignees != nil {
+				current, err := collect(ctx, tx, scanID,
+					`SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id`, id)
+				if err != nil {
+					return err
+				}
+				if !slices.Equal(tidy(*was.Assignees), current) {
+					return ErrChanged
+				}
+			}
 		}
 
 		var sets []string
@@ -307,6 +434,7 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 		set := func(column string, value any) {
 			sets, values = append(sets, column+" = ?"), append(values, value)
 		}
+		finalTitle, finalPriority := title, priority
 		if p.Title != nil {
 			v, err := checkTitle(*p.Title)
 			if err != nil {
@@ -314,6 +442,7 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 			}
 			if v != title {
 				set("title", v)
+				finalTitle = v
 			}
 		}
 		if p.Body != nil {
@@ -347,6 +476,7 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 				return err
 			}
 			set("priority", *p.Priority)
+			finalPriority = *p.Priority
 		}
 		if p.DueDate != nil && *p.DueDate != due {
 			if err := checkDue(*p.DueDate); err != nil {
@@ -368,6 +498,8 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 		}
 
 		reassigned := false
+		var added []int64
+		var finalPeople []int64
 		if p.Assignees != nil || p.Owner != nil {
 			current, err := collect(ctx, tx, scanID,
 				`SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id`, id)
@@ -391,6 +523,17 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 					return err
 				}
 				reassigned = true
+				finalPeople = people
+				for _, pid := range people {
+					if !slices.Contains(current, pid) {
+						if err := s.app.Notify(ctx, tx, core.InboxItem{
+							UserID: pid, ActorID: u.ID, Kind: "task_assigned", TaskID: id,
+						}); err != nil {
+							return err
+						}
+						added = append(added, pid)
+					}
+				}
 			}
 		}
 
@@ -399,9 +542,22 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 		}
 		set("updated_by", u.ID)
 		set("updated_at", core.Stamp(s.app.Now()))
-		_, err = tx.ExecContext(ctx, `UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, append(values, id)...)
-		return err
+		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, append(values, id)...); err != nil {
+			return err
+		}
+		if len(added) > 0 && finalPriority == 1 {
+			owners, err := userNames(ctx, tx, finalPeople)
+			if err != nil {
+				return err
+			}
+			alert = &urgentAlert{TaskID: id, Title: finalTitle, Owners: owners}
+		}
+		return nil
 	})
+	if err == nil && alert != nil {
+		s.sendUrgentAlerts([]urgentAlert{*alert})
+	}
+	return err
 }
 
 // checkMove guards a change of task id's parent (either end may be 0).

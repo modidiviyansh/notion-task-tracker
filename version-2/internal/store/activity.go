@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"updesk/internal/core"
 )
@@ -67,10 +69,152 @@ func (s *Store) AddComment(ctx context.Context, u *core.User, taskID int64, body
 		if id, err = res.LastInsertId(); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE tasks SET updated_by = ?, updated_at = ? WHERE id = ?`, u.ID, now, taskID)
-		return err
+		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET updated_by = ?, updated_at = ? WHERE id = ?`, u.ID, now, taskID); err != nil {
+			return err
+		}
+		return s.notifyComment(ctx, tx, u, taskID, body)
 	})
 	return id, err
+}
+
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r)
+}
+
+func (s *Store) notifyComment(ctx context.Context, tx *sql.Tx, actor *core.User, taskID int64, body string) error {
+	mentioned, err := s.mentionedUsers(ctx, tx, body)
+	if err != nil {
+		return err
+	}
+	seen := map[int64]bool{actor.ID: true}
+	for _, m := range mentioned {
+		if seen[m.ID] {
+			continue
+		}
+		ok, err := CanSee(ctx, tx, &m, taskID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		seen[m.ID] = true
+		if err := s.app.Notify(ctx, tx, core.InboxItem{
+			UserID: m.ID, ActorID: actor.ID, Kind: "task_mention", TaskID: taskID,
+		}); err != nil {
+			return err
+		}
+	}
+	assignees, err := collect(ctx, tx, scanID, `SELECT user_id FROM task_assignees WHERE task_id = ?`, taskID)
+	if err != nil {
+		return err
+	}
+	for _, aid := range assignees {
+		if seen[aid] {
+			continue
+		}
+		seen[aid] = true
+		if err := s.app.Notify(ctx, tx, core.InboxItem{
+			UserID: aid, ActorID: actor.ID, Kind: "task_comment", TaskID: taskID,
+		}); err != nil {
+			return err
+		}
+	}
+	var createdBy int64
+	if err := tx.QueryRowContext(ctx, `SELECT created_by FROM tasks WHERE id = ?`, taskID).Scan(&createdBy); err != nil {
+		return err
+	}
+	if !seen[createdBy] {
+		seen[createdBy] = true
+		if err := s.app.Notify(ctx, tx, core.InboxItem{
+			UserID: createdBy, ActorID: actor.ID, Kind: "task_comment", TaskID: taskID,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) mentionedUsers(ctx context.Context, tx *sql.Tx, body string) ([]core.User, error) {
+	if !strings.ContainsRune(body, '@') {
+		return nil, nil
+	}
+	users, err := collect(ctx, tx, func(r *sql.Rows, u *core.User) error {
+		return r.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active, &u.IsManager)
+	}, `SELECT `+userCols+` FROM users WHERE active = 1 ORDER BY name COLLATE NOCASE, id LIMIT 500`)
+	if err != nil {
+		return nil, err
+	}
+	byWords := slices.Clone(users)
+	slices.SortStableFunc(byWords, func(a, b core.User) int {
+		return len(strings.Fields(b.Name)) - len(strings.Fields(a.Name))
+	})
+
+	var out []core.User
+	seen := map[int64]bool{}
+	add := func(u core.User) {
+		if !seen[u.ID] {
+			seen[u.ID] = true
+			out = append(out, u)
+		}
+	}
+	for i := 0; i < len(body); {
+		r, w := utf8.DecodeRuneInString(body[i:])
+		if r != '@' {
+			i += w
+			continue
+		}
+		if i > 0 {
+			prev, _ := utf8.DecodeLastRuneInString(body[:i])
+			if isWordRune(prev) {
+				i += w
+				continue
+			}
+		}
+		rest := body[i+w:]
+		if u, step, ok := matchMultiWord(rest, byWords); ok {
+			add(u)
+			i += w + step
+			continue
+		}
+		end := 0
+		for end < len(rest) {
+			c, cw := utf8.DecodeRuneInString(rest[end:])
+			if !isWordRune(c) && c != '.' && c != '_' && c != '-' {
+				break
+			}
+			end += cw
+		}
+		tok := strings.TrimRight(rest[:end], ".,;:!?_-")
+		if tok != "" {
+			if u, err := matchUser(users, tok); err == nil {
+				add(u)
+			}
+		}
+		i += w + end
+	}
+	return out, nil
+}
+
+func matchMultiWord(rest string, users []core.User) (core.User, int, bool) {
+	for _, u := range users {
+		fields := strings.Fields(u.Name)
+		if len(fields) < 2 {
+			continue
+		}
+		full := strings.Join(fields, " ")
+		if len(rest) < len(full) || !strings.EqualFold(rest[:len(full)], full) {
+			continue
+		}
+		if len(rest) > len(full) {
+			next, _ := utf8.DecodeRuneInString(rest[len(full):])
+			if isWordRune(next) {
+				continue
+			}
+		}
+		return u, len(full), true
+	}
+	return core.User{}, 0, false
 }
 
 // Link is a pull request or commit that mentions a task.

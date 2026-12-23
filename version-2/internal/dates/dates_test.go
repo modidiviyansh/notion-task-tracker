@@ -207,8 +207,8 @@ func TestParse(t *testing.T) {
 		plain("--verbose mode"),
 		{in: "tomorrow - call Mira", title: "call Mira", due: "2026-12-23"},
 
-		// A tag between "for" and the date is what "for" refers to.
-		{in: "Prepare deck for @mira tomorrow", title: "Prepare deck for", due: "2026-12-23", people: "mira"},
+		// No dangling "for" before "@name" even when a date follows.
+		{in: "Prepare deck for @mira tomorrow", title: "Prepare deck", due: "2026-12-23", people: "mira"},
 	}
 	if len(cases) < 60 {
 		t.Fatalf("only %d cases", len(cases))
@@ -239,6 +239,124 @@ func TestEndOfWeekOnWeekend(t *testing.T) {
 	friday := time.Date(2026, 12, 25, 9, 0, 0, 0, ist)
 	if got := Parse("x eow", friday).Due; got != "2026-12-25" {
 		t.Errorf("eow = %s", got)
+	}
+}
+
+func TestParseWave2(t *testing.T) {
+	// Wednesday 23 December 2026, 10:00 in India.
+	wed := time.Date(2026, 12, 23, 10, 0, 0, 0, ist)
+
+	type c struct {
+		in, title, due string
+		priority       int
+		people         string
+		project        string
+	}
+	plain := func(s string) c { return c{in: s, title: s} }
+
+	cases := []c{
+		// Section 3 table (today = Wednesday 2026-12-23).
+		{in: "Ship site next week", title: "Ship site", due: "2026-12-28"},
+		{in: "Ship site by next week", title: "Ship site", due: "2026-12-28"},
+		{in: "Ship site due next week", title: "Ship site", due: "2026-12-28"},
+		{in: "next week", title: "", due: "2026-12-28"},
+		{in: "Ship site this week", title: "Ship site", due: "2026-12-25"},
+		{in: "Ship site by this week", title: "Ship site", due: "2026-12-25"},
+		{in: "Close books end of week", title: "Close books", due: "2026-12-25"},
+		{in: "Close books by end of week", title: "Close books", due: "2026-12-25"},
+		{in: "Close books by the end of the week", title: "Close books", due: "2026-12-25"},
+		{in: "Close books eow", title: "Close books", due: "2026-12-25"},
+		{in: "Close books end of month", title: "Close books", due: "2026-12-31"},
+		{in: "Close books by end of month", title: "Close books", due: "2026-12-31"},
+		{in: "Close books by the end of the month", title: "Close books", due: "2026-12-31"},
+		{in: "Launch next month", title: "Launch", due: "2027-01-01"},
+		{in: "Launch by next month", title: "Launch", due: "2027-01-01"},
+		{in: "Deploy this weekend", title: "Deploy", due: "2026-12-26"},
+		{in: "Deploy by this weekend", title: "Deploy", due: "2026-12-26"},
+		{in: "Pay rent on the 30th", title: "Pay rent", due: "2026-12-30"},
+		{in: "Pay rent by the 30th", title: "Pay rent", due: "2026-12-30"},
+		{in: "Pay rent due on the 30th", title: "Pay rent", due: "2026-12-30"},
+		{in: "Pay rent on the 5th", title: "Pay rent", due: "2027-01-05"},
+		{in: "Pay rent on the 23rd", title: "Pay rent", due: "2026-12-23"},
+		{in: "Demo fri", title: "Demo", due: "2026-12-25"},
+		{in: "Demo mon", title: "Demo", due: "2026-12-28"},
+		{in: "Demo tue", title: "Demo", due: "2026-12-29"},
+		{in: "Demo thu", title: "Demo", due: "2026-12-24"},
+		{in: "Demo fri @mira p2", title: "Demo", due: "2026-12-25", people: "mira", priority: 2},
+		{in: "Send report eod", title: "Send report", due: "2026-12-23"},
+		{in: "Send report by EOD", title: "Send report", due: "2026-12-23"},
+
+		// Time or part of day next to a date leaves the title along with the date.
+		{in: "Demo friday 5pm", title: "Demo", due: "2026-12-25"},
+		{in: "Demo fri 5pm", title: "Demo", due: "2026-12-25"},
+		{in: "Demo friday at 5pm", title: "Demo", due: "2026-12-25"},
+		{in: "Demo friday at 5:30 pm", title: "Demo", due: "2026-12-25"},
+		{in: "Demo friday 17:00", title: "Demo", due: "2026-12-25"},
+		{in: "Call tomorrow morning", title: "Call", due: "2026-12-24"},
+		{in: "Call tomorrow evening", title: "Call", due: "2026-12-24"},
+		{in: "Call tomorrow in the morning", title: "Call", due: "2026-12-24"},
+		{in: "Call Mira at 3pm tomorrow", title: "Call Mira", due: "2026-12-24"},
+		{in: "Call Mira at 5:30 pm tomorrow", title: "Call Mira", due: "2026-12-24"},
+		{in: "Call Mira at 3pm on friday", title: "Call Mira", due: "2026-12-25"},
+		{in: "Call Mira on the 30th at 3pm", title: "Call Mira", due: "2026-12-30"},
+		{in: "Submit by 5pm tomorrow", title: "Submit", due: "2026-12-24"},
+		{in: "Call Mira from 3pm to 5pm tomorrow", title: "Call Mira from 3pm to 5pm", due: "2026-12-24"},
+
+		// "urgent" or "asap" as the last word sets priority 1; elsewhere stays in title.
+		{in: "Fix login urgent", title: "Fix login", priority: 1},
+		{in: "Fix login asap", title: "Fix login", priority: 1},
+		{in: "Fix login ASAP!", title: "Fix login", priority: 1},
+		{in: "Fix login asap @mira", title: "Fix login", priority: 1, people: "mira"},
+		{in: "Fix login tomorrow urgent", title: "Fix login", due: "2026-12-24", priority: 1},
+		{in: "Report next week urgent", title: "Report", due: "2026-12-28", priority: 1},
+		{in: "fri asap", title: "", due: "2026-12-25", priority: 1},
+		{in: "monday urgent", title: "", due: "2026-12-28", priority: 1},
+		{in: "end of month urgent", title: "", due: "2026-12-31", priority: 1},
+		{in: "this weekend asap", title: "", due: "2026-12-26", priority: 1},
+		{in: "Fix bug urgent p2", title: "Fix bug urgent", priority: 2},
+
+		// "for @name" leaves no dangling "for".
+		{in: "Prepare deck for @mira", title: "Prepare deck", people: "mira"},
+		{in: "Prepare deck for @mira #website p1", title: "Prepare deck", people: "mira", project: "website", priority: 1},
+		{in: "Prepare deck for @mira @omar", title: "Prepare deck", people: "mira omar"},
+		{in: "Prepare deck tomorrow for @mira", title: "Prepare deck", due: "2026-12-24", people: "mira"},
+		{in: "Buy chairs for @name by friday", title: "Buy chairs", due: "2026-12-25", people: "name"},
+		{in: "Account for @mira expenses", title: "Account for expenses", people: "mira"},
+
+		// Ordinary titles that must not be changed (false positives).
+		plain("Sun protection poster"),
+		plain("Fix the next week view bug"),
+		plain("Fix next week view bug"),
+		plain("Prepare end of month report"),
+		plain("End of week checklist"),
+		plain("Plan this weekend trip"),
+		plain("Review next month budget"),
+		plain("Finish this week summary"),
+		plain("Meet on the 2nd floor"),
+		plain("Pass on the 3rd attempt"),
+		plain("Win by the 4th quarter"),
+		plain("Fix urgent bug in checkout"),
+		plain("Reply asap to client email"),
+		plain("Meet at 3pm in conference room"),
+		plain("Call morning standup"),
+		plain("Cut budget by 1/2"),
+		plain("Reduce costs by 1/3"),
+		plain("Mon ami cafe menu"),
+		plain("Fri night lights poster"),
+		plain("Thu Minh interview notes"),
+		plain("Plan to wed in June"),
+		plain("Look at the sun"),
+		plain("Check the EOD"),
+		plain("Demo wed"),
+		plain("Exam sat"),
+	}
+	for _, tc := range cases {
+		got := Parse(tc.in, wed)
+		if got.Title != tc.title || got.Due != tc.due || got.Priority != tc.priority || got.Project != tc.project ||
+			!slices.Equal(got.Assignees, strings.Fields(tc.people)) {
+			t.Errorf("Parse(%q)\n got  %+v\n want title=%q due=%q priority=%d people=%q project=%q",
+				tc.in, got, tc.title, tc.due, tc.priority, tc.people, tc.project)
+		}
 	}
 }
 

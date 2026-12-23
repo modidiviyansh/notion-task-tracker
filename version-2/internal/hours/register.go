@@ -7,14 +7,15 @@ package hours
 import (
 	"embed"
 	"errors"
+	"io/fs"
 	"net/http"
 	"strconv"
 
 	"updesk/internal/core"
 )
 
-//go:embed templates/*.html
-var templates embed.FS
+//go:embed templates/*.html static/*
+var files embed.FS
 
 type handler struct {
 	app   *core.App
@@ -23,11 +24,17 @@ type handler struct {
 
 // Register adds the routes of UpHours.
 func Register(app *core.App) {
+	static, err := fs.Sub(files, "static")
+	if err != nil {
+		panic(err)
+	}
+	app.Static("hours", static)
 	h := &handler{app: app}
-	h.views = app.ViewsFunc(templates, funcs, "templates/*.html")
+	h.views = app.ViewsFunc(files, funcs, "templates/*.html")
 
-	app.Page("GET /hours", h.week)
+	app.Page("GET /hours", h.hours)
 	app.Page("POST /hours", h.add)
+	app.Page("POST /hours/day", h.saveDay)
 	app.Page("POST /hours/submit", h.submit)
 	app.Page("POST /hours/{id}/delete", h.remove)
 

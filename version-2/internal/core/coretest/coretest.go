@@ -166,8 +166,9 @@ func (e *Env) Mails() []core.Mail {
 	return slices.Clone(e.mails)
 }
 
-// Chats returns every Chat message so far.
+// Chats waits for pending sends and returns every Chat message so far.
 func (e *Env) Chats() []string {
+	e.Flush()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return slices.Clone(e.chats)

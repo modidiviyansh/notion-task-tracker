@@ -17,8 +17,10 @@ import (
 	"updesk/internal/home"
 	"updesk/internal/hours"
 	"updesk/internal/importer"
+	"updesk/internal/inbox"
 	"updesk/internal/jobs"
 	"updesk/internal/leave"
+	"updesk/internal/search"
 	"updesk/internal/tasks"
 )
 
@@ -32,6 +34,8 @@ func register(app *core.App) {
 	connect.Register(app)
 	jobs.Register(app)
 	importer.Register(app)
+	inbox.Register(app)
+	search.Register(app)
 }
 
 func run(ctx context.Context, args []string) error {

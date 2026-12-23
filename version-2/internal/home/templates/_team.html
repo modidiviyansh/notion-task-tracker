@@ -1,0 +1,119 @@
+{{define "team"}}
+{{$here := .Here}}
+{{$pager := .Pager}}
+{{with .Desk}}
+{{$owners := .Owners}}
+<section class="card" aria-labelledby="needs-title">
+  <p class="kicker" id="needs-title">Needs you</p>
+  {{if eq .NeedsYou 0}}<p class="muted">Nothing is waiting on you.</p>{{end}}
+
+  {{if .Leave}}
+  <h2 class="group-name">Leave <span class="muted">{{.LeaveCount}}</span></h2>
+  <ul class="list">
+    {{range .Leave}}<li class="list-row ask">
+      <div class="grow">
+        <p><strong>{{.Name}}</strong> <span class="mono">{{date .Start}}{{if ne .Start .End}} to {{date .End}}{{end}}{{if .Half}}, half day{{end}}</span> <span class="pill">{{.Kind}}</span></p>
+        {{if .Reason}}<p>{{.Reason}}</p>{{end}}
+        <p class="hint">{{if .AlsoAwayThen}}Also away then: {{.AlsoAwayThen}}{{else}}Nobody else is away then.{{end}}</p>
+      </div>
+      <form class="row" method="post" action="/leave/{{.ID}}/approve" data-quick>
+        <input type="hidden" name="next" value="{{$here}}">
+        <button class="btn btn-sm btn-primary" aria-label="Approve leave for {{.Name}}">Approve</button>
+        <button class="btn btn-sm btn-danger" formaction="/leave/{{.ID}}/reject" aria-label="Reject leave for {{.Name}}">Reject</button>
+      </form>
+    </li>{{end}}
+  </ul>
+  {{if gt .LeaveCount (len .Leave)}}<p class="more"><a href="/leave/approvals">{{sub .LeaveCount (len .Leave)}} more leave requests</a></p>{{end}}
+  {{end}}
+
+  {{if .Weeks}}
+  <h2 class="group-name">Hours <span class="muted">{{.WeekCount}}</span></h2>
+  <ul class="list">
+    {{range .Weeks}}<li class="list-row ask">
+      <div class="grow"><p><strong>{{.Name}}</strong> <span class="mono">week of {{date .Week}}, {{duration .Minutes}}</span></p></div>
+      <a class="btn btn-sm" href="/hours/approvals/{{.UserID}}/{{.Week}}">Review or send back</a>
+      <form method="post" action="/hours/approvals/{{.UserID}}/{{.Week}}/approve" data-quick>
+        <input type="hidden" name="submitted_at" value="{{.SubmittedAt}}">
+        <input type="hidden" name="next" value="{{$here}}">
+        <button class="btn btn-sm btn-primary" aria-label="Approve the week of {{.Name}} from {{date .Week}}">Approve</button>
+      </form>
+    </li>{{end}}
+  </ul>
+  {{if gt .WeekCount (len .Weeks)}}<p class="more"><a href="/hours/approvals">{{sub .WeekCount (len .Weeks)}} more weeks</a></p>{{end}}
+  {{end}}
+
+  {{if .Unowned}}
+  <h2 class="group-name">No owner <span class="muted">{{.Nobody.Open}}</span></h2>
+  <ul class="list">
+    {{range .Unowned}}<li class="list-row task-row">
+      <div class="grow">
+        <a class="task-title" href="/tasks/{{.ID}}">{{.Title}}</a>
+        <p class="task-meta"><span class="key">{{taskkey .ID}}</span>{{if .ParentID}}<span class="muted">in {{taskkey .ParentID}} {{.ParentTitle}}</span>{{end}}{{if .When}}<span class="mono muted">{{.When}}</span>{{end}}{{template "priority" .Priority}}</p>
+      </div>
+      <form class="row" method="post" action="/tasks/{{.ID}}/set" data-quick>
+        <input type="hidden" name="field" value="assignee">
+        <input type="hidden" name="next" value="{{$here}}">
+        <select name="value" aria-label="Owner of {{taskkey .ID}}">
+          <option value="">Choose an owner</option>
+          {{range $owners}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+        </select>
+        <button class="btn btn-sm no-js">Assign</button>
+      </form>
+    </li>{{end}}
+  </ul>
+  {{if gt .Nobody.Open (len .Unowned)}}<p class="more"><a href="/tasks?tab=unowned">{{sub .Nobody.Open (len .Unowned)}} more without an owner</a></p>{{end}}
+  {{end}}
+</section>
+
+<section class="card" aria-labelledby="people-title">
+  <p class="kicker" id="people-title">People</p>
+  <div class="table-wrap"><table class="table people-load">
+    <thead><tr><th>Person</th><th>Doing now</th><th class="right">Open</th><th class="right">Late</th><th class="right">Due in 7 days</th><th class="right">Hours this week</th><th>Away</th></tr></thead>
+    <tbody>
+      {{range .People}}<tr>
+        <td class="nowrap"><a href="/tasks?person={{.ID}}">{{.Name}}</a></td>
+        <td class="doing">{{$id := .ID}}{{range .Now}}<a class="truncate" href="/tasks/{{.ID}}">{{.Title}}</a>{{end}}{{if .Others}}<a href="/tasks?person={{$id}}&amp;status=doing">{{.Others}} more</a>{{end}}</td>
+        <td class="num" data-label="Open">{{if .Open}}<a href="/tasks?person={{.ID}}">{{.Open}}</a>{{else}}0{{end}}</td>
+        <td class="num" data-label="Late">{{if .Late}}<a class="is-late" href="/tasks?person={{.ID}}&amp;tab=slipping">{{.Late}}</a>{{else}}0{{end}}</td>
+        <td class="num" data-label="Due in 7 days">{{if .Soon}}<a href="/tasks?person={{.ID}}">{{.Soon}}</a>{{else}}0{{end}}</td>
+        <td class="num" data-label="Hours this week">{{duration .Minutes}}</td>
+        <td class="nowrap" data-label="Away">{{with .Away}}{{if .Today}}<span class="pill pill-warn">Away today</span>{{else}}<span class="mono muted">from {{date .Start}}</span>{{end}}{{end}}</td>
+      </tr>{{end}}
+      <tr class="unassigned">
+        <td class="nowrap"><a href="/tasks?tab=unowned">Unassigned</a></td>
+        <td class="muted">{{if .Nobody.Doing}}{{.Nobody.Doing}} in progress{{end}}</td>
+        <td class="num" data-label="Open">{{.Nobody.Open}}</td>
+        <td class="num" data-label="Late">{{.Nobody.Late}}</td>
+        <td class="num" data-label="Due in 7 days">{{.Nobody.Soon}}</td>
+        <td></td>
+        <td></td>
+      </tr>
+    </tbody>
+  </table></div>
+  {{template "pager" $pager}}
+</section>
+
+<section class="card" aria-labelledby="late-title">
+  <div class="row between">
+    <p class="kicker" id="late-title">Late</p>
+    {{if .Late}}<a href="/tasks?tab=slipping">{{if gt .LateCount (len .Late)}}All {{.LateCount}} late tasks{{else}}Slipping{{end}}</a>{{end}}
+  </div>
+  {{if .Late}}
+  <ul class="list">
+    {{range .Late}}<li class="list-row task-row">
+      <div class="grow">
+        <a class="task-title" href="/tasks/{{.ID}}">{{.Title}}</a>
+        <p class="task-meta"><span class="key">{{taskkey .ID}}</span>{{if .ParentID}}<span class="muted">in {{taskkey .ParentID}} {{.ParentTitle}}</span>{{end}}<span>{{if .Owners}}{{.Owners}}{{else}}No owner{{end}}</span><span class="mono is-late">{{.When}}</span>{{template "priority" .Priority}}</p>
+      </div>
+      <form class="row" method="post" action="/tasks/{{.ID}}/set" data-quick>
+        <input type="hidden" name="field" value="due">
+        <input type="hidden" name="next" value="{{$here}}">
+        <input type="date" name="value" value="{{.Due}}" aria-label="Due date of {{taskkey .ID}}">
+        <button class="btn btn-sm no-js">Save</button>
+      </form>
+    </li>{{end}}
+  </ul>
+  {{else}}<p class="muted">Nothing is late.</p>{{end}}
+</section>
+{{end}}
+{{end}}

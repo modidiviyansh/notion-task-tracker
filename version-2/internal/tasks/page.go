@@ -158,12 +158,12 @@ func (f *feature) renderTask(w http.ResponseWriter, r *http.Request, u *core.Use
 }
 
 // hours lists the latest time logged on a task and its subtasks: everyone's for
-// an admin, only their own for a member.
+// a lead, only their own for a member.
 func (f *feature) hours(ctx context.Context, u *core.User, id int64) ([]hourEntry, bool, error) {
 	vis, args := store.Visible(u, "t")
 	where := `e.task_id IN (SELECT t.id FROM tasks t WHERE (t.id = ? OR t.parent_id = ?) AND ` + vis + `)`
 	args = append([]any{id, id}, args...)
-	if !u.IsAdmin() {
+	if !u.IsLead() {
 		where, args = where+` AND e.user_id = ?`, append(args, u.ID)
 	}
 	rows, err := f.app.RDB.QueryContext(ctx, `SELECT e.task_id, e.day, p.name, e.note, e.minutes
@@ -269,6 +269,10 @@ func (f *feature) update(w http.ResponseWriter, r *http.Request, u *core.User) {
 		}
 	}
 
+	if patch.Status != nil && *patch.Status == "done" && f.askFirst(w, r, u, task, taskPath(id)) {
+		return
+	}
+
 	err = f.store.Update(ctx, u, id, patch)
 	var in store.InputError
 	switch {
@@ -308,7 +312,8 @@ func (f *feature) addSubtask(w http.ResponseWriter, r *http.Request, u *core.Use
 		return
 	}
 	if _, _, ok := f.addLine(w, r, u, r.PostFormValue("text"), parent.ID); ok {
-		http.Redirect(w, r, taskPath(parent.ID)+"?add=1#subtasks", http.StatusSeeOther)
+		// No #fragment: a browser ignores autofocus on an address that has one.
+		http.Redirect(w, r, taskPath(parent.ID)+"?add=1", http.StatusSeeOther)
 	}
 }
 

@@ -1,5 +1,5 @@
-// Package analytics: Uplytics. Members see their own numbers; admins also see
-// the team's.
+// Package analytics: Uplytics. Members see their own numbers; admins and team
+// managers also see the team's.
 package analytics
 
 import (

@@ -51,7 +51,7 @@ type Task struct {
 
 	// Progress over subtasks that are not archived.
 	Subtasks, SubtasksDone int
-	// Minutes logged on the task and its subtasks: by everyone for an admin, by
+	// Minutes logged on the task and its subtasks: by everyone for a lead, by
 	// the viewer alone for a member (hours are private).
 	Minutes int
 
@@ -192,7 +192,7 @@ func (s *Store) load(ctx context.Context, u *core.User, ids []int64, withBody bo
 	}
 
 	own, args := "", slices.Concat(idArgs, idArgs)
-	if !u.IsAdmin() {
+	if !u.IsLead() {
 		own, args = `WHERE e.user_id = ?`, append(args, u.ID)
 	}
 	err = s.each(ctx, `SELECT x.root, sum(e.minutes) FROM (
@@ -295,7 +295,7 @@ const (
 	TabMine     Tab = "mine"     // open and assigned to the viewer, same order
 	TabUpcoming Tab = "upcoming" // by due date: open from today on, or everything not archived in DueFrom..DueTo
 	TabSlipping Tab = "slipping" // open and past due, most overdue first
-	TabUnowned  Tab = "unowned"  // open with no assignee ("Needs an owner", an admin tab)
+	TabUnowned  Tab = "unowned"  // open with no assignee ("Needs an owner", a lead's tab)
 	TabShipped  Tab = "shipped"  // finished, newest first
 	TabAll      Tab = "all"      // everything, last changed first
 )

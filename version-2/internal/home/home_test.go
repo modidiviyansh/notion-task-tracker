@@ -93,80 +93,6 @@ func TestGreeting(t *testing.T) {
 	}
 }
 
-func TestUpNextShowsOnlyMyUrgentAndDueWork(t *testing.T) {
-	env := setup(t)
-	mira := env.Member
-	task(t, env, mira, store.NewTask{Title: "overdue-mine", DueDate: "2026-12-19"})
-	task(t, env, mira, store.NewTask{Title: "today-mine", DueDate: "2026-12-22"})
-	task(t, env, mira, store.NewTask{Title: "urgent-mine", Priority: 1})
-	task(t, env, mira, store.NewTask{Title: "later-mine", DueDate: "2026-12-23", Priority: 2})
-	task(t, env, mira, store.NewTask{Title: "undated-mine"})
-	task(t, env, mira, store.NewTask{Title: "finished-mine", Priority: 1, Status: "done"})
-	task(t, env, mira, store.NewTask{Title: "given-away", Priority: 1, Assignees: []int64{env.Other.ID}})
-	task(t, env, env.Other, store.NewTask{Title: "omar-private", Priority: 1, DueDate: "2026-12-01"})
-
-	page := body(t, env.Get(mira, "/"), http.StatusOK)
-	has(t, page, "Good morning, <em>Mira.</em>", "Tuesday, 22 December", "3 things are up next.",
-		"overdue-mine", "3 days overdue", "today-mine", "Due today", "urgent-mine", "P1 Urgent", "/static/home/home.css?v=")
-	hasNot(t, page, "later-mine", "undated-mine", "finished-mine", "given-away", "omar-private", "Manage links")
-
-	// An admin sees every task elsewhere, but "mine" still means assigned.
-	page = body(t, env.Get(env.Admin, "/"), http.StatusOK)
-	has(t, page, "All caught", "Manage links")
-	hasNot(t, page, "overdue-mine", "omar-private")
-
-	if res := env.Get(nil, "/"); res.Code != http.StatusSeeOther {
-		t.Errorf("signed out got %d", res.Code)
-	}
-	if res := env.Get(mira, "/static/home/home.css"); res.Code != http.StatusOK {
-		t.Errorf("stylesheet: %d", res.Code)
-	}
-}
-
-func TestUpNextCountsMoreThanItShows(t *testing.T) {
-	env := setup(t)
-	for i := range nextTasks + 3 {
-		task(t, env, env.Member, store.NewTask{Title: "urgent " + strconv.Itoa(i), Priority: 1})
-	}
-	page := body(t, env.Get(env.Member, "/"), http.StatusOK)
-	has(t, page, "11 things are up next.", "3 more in My work")
-	if got := strings.Count(page, `/done">`); got != nextTasks {
-		t.Errorf("%d Done buttons, want %d", got, nextTasks)
-	}
-}
-
-func TestOneClickDone(t *testing.T) {
-	env := setup(t)
-	mine := task(t, env, env.Member, store.NewTask{Title: "ship me", Priority: 1})
-	theirs := task(t, env, env.Other, store.NewTask{Title: "not yours", Priority: 1})
-	path := func(id int64) string { return "/next/tasks/" + strconv.FormatInt(id, 10) + "/done" }
-	done := func(id int64) bool {
-		return count(t, env, `SELECT count(*) FROM tasks WHERE id = ? AND status = 'done' AND completed_at IS NOT NULL`, id) == 1
-	}
-
-	body(t, env.Post(env.Member, path(theirs), nil), http.StatusNotFound)
-	body(t, env.Post(env.Member, path(99999), nil), http.StatusNotFound)
-	body(t, env.Post(env.Member, "/next/tasks/x/done", nil), http.StatusNotFound)
-	if res := env.Post(nil, path(mine), nil); res.Header().Get("Location") == "/" {
-		t.Error("signed out was accepted")
-	}
-	cross := env.Request(env.Member, http.MethodPost, path(mine), nil)
-	cross.Header.Set("Sec-Fetch-Site", "cross-site")
-	cross.Header.Set("Origin", "https://evil.example")
-	body(t, env.Serve(cross), http.StatusForbidden)
-	if res := env.Get(env.Member, path(mine)); res.Code == http.StatusSeeOther {
-		t.Error("GET marked a task done")
-	}
-	if done(mine) || done(theirs) {
-		t.Fatal("a refused request changed a task")
-	}
-
-	res := env.Post(env.Member, path(mine), nil)
-	if res.Code != http.StatusSeeOther || res.Header().Get("Location") != "/" || !done(mine) {
-		t.Fatalf("done: %d %q done=%v", res.Code, res.Header().Get("Location"), done(mine))
-	}
-}
-
 func TestNoticesAreAdminOnlyToChange(t *testing.T) {
 	env := setup(t)
 	id := exec(t, env, `INSERT INTO notices (title, created_by, created_at, updated_at) VALUES ('keep me',?,?,?)`,
@@ -206,11 +132,15 @@ func TestPostNoticeAndChat(t *testing.T) {
 		t.Error("posted to Chat without being asked")
 	}
 
-	for _, path := range []string{"/", "/notices"} {
-		page := body(t, env.Get(env.Member, path), http.StatusOK)
-		has(t, page, "<strong>Monday</strong>", "Quiet one")
-		hasNot(t, page, "<script>alert", "<users/all>")
-	}
+	page := body(t, env.Get(env.Member, "/notices"), http.StatusOK)
+	has(t, page, "<strong>Monday</strong>", "Quiet one")
+	hasNot(t, page, "<script>alert", "<users/all>")
+	// UpNext has one line a notice: the title and a link to read the rest.
+	id := count(t, env, `SELECT id FROM notices WHERE title = 'Quiet one'`)
+	has(t, page, `id="notice-`+strconv.Itoa(id)+`"`)
+	page = body(t, env.Get(env.Member, "/"), http.StatusOK)
+	has(t, page, "Quiet one", `href="/notices#notice-`+strconv.Itoa(id)+`"`, "22 Dec")
+	hasNot(t, page, "Monday</strong>", "<script>alert", "<users/all>")
 	// The form offers Chat ticked.
 	has(t, body(t, env.Get(env.Admin, "/notices"), http.StatusOK), `name="chat" value="1" checked`)
 }
@@ -344,10 +274,11 @@ func TestWeekHoursAreMineAndThisWeek(t *testing.T) {
 	exec(t, env, `INSERT INTO timesheets (user_id, week_start, status, submitted_at) VALUES (?,'2026-12-21','submitted',?)`,
 		env.Member.ID, core.Stamp(now))
 
-	d, err := (&handler{app: env.App, store: store.New(env.App)}).nextData(ctx, env.Member)
+	data, _, err := (&handler{app: env.App, store: store.New(env.App)}).nextData(ctx, env.Member, false, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
+	d := data.Day
 	if d.Minutes != 120 || len(d.Week) != 7 || d.Week[0].Minutes != 90 || d.Week[6].Minutes != 30 ||
 		!d.Week[1].Today || d.Submission != "submitted" {
 		t.Errorf("week: %d %+v %q", d.Minutes, d.Week, d.Submission)

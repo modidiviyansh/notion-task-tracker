@@ -1,0 +1,19 @@
+{{define "head"}}{{template "tasks-assets"}}{{end}}
+
+{{define "content"}}
+{{with .Data}}
+<section class="card narrow stack">
+  <p class="kicker">{{.Task.Key}}</p>
+  <h1>Subtasks still <em>open.</em></h1>
+  <p><a href="/tasks/{{.Task.ID}}">{{.Task.Title}}</a> has {{len .Open}} open {{if eq (len .Open) 1}}subtask{{else}}subtasks{{end}}. Finish it anyway? Nothing has changed yet.</p>
+  <ul>
+    {{range .Open}}<li><span class="key">{{.Key}}</span> {{.Title}}</li>{{end}}
+  </ul>
+  <form class="row" method="post" action="{{.Action}}">
+    {{template "send-again" .Fields}}
+    <button class="btn btn-primary" name="anyway" value="1">Finish anyway</button>
+    <a class="btn" href="{{.Cancel}}" autofocus>Cancel</a>
+  </form>
+</section>
+{{end}}
+{{end}}

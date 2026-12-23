@@ -22,9 +22,16 @@ const document = Object.assign(target(), {
   documentElement: { classList: { add() {} } },
   getElementById: () => null,
 });
-const window = Object.assign(target(), { confirm: () => true });
+const fetched = [];
+const window = Object.assign(target(), {
+  confirm: () => true,
+  DOMParser: true,
+  fetch: true,
+});
 load("app.js", {
   document, window, navigator: {}, URLSearchParams,
+  location: { href: "https://updesk.example.com/tasks", reload() {} },
+  fetch: (url, opts) => { fetched.push({ url, method: opts.method, body: String(opts.body) }); return new Promise(() => {}); },
   FormData: function (form) { return form.data.slice(); },
   setTimeout, clearTimeout,
 });
@@ -49,6 +56,13 @@ assert(submit(form, 20000), "much later, the same text may be sent again");
 assert(submit(form, 20100, { name: "decision", value: "reject" }), "another button is another send");
 window.emit("pageshow");
 assert(submit(form, 20200, { name: "decision", value: "reject" }), "a page restored from history works");
+// A data-quick form is sent by fetch instead, button and all.
+const quick = {
+  method: "post", data: [["field", "status"]],
+  getAttribute: (name) => ({ "data-quick": "", action: "/tasks/1/set" })[name] ?? null,
+};
+assert(!submit(quick, 30000, { name: "value", value: "done" }), "the page must not be left");
+assert(!submit(quick, 30100, { name: "value", value: "done" }), "nor on a double click");
 const search = { method: "get", data: [] };
 assert(submit(search, 1) && submit(search, 2), "searching twice is fine");
 
@@ -119,4 +133,74 @@ async function worker() {
   assert(stored, "nothing was cached");
 }
 
-selects().then(worker).catch((e) => { console.error(e.message); process.exit(1); });
+async function sentOnce() {
+  await tick();
+  assert.deepStrictEqual(fetched, [{ url: "/tasks/1/set", method: "POST", body: "field=status&value=done" }]);
+}
+
+// A data-quick form's answer: the page that comes back is swapped in.
+async function answered({ status = 200, flash = false, buttons = 1 }) {
+  const seen = { scroll: null, focus: null, resent: [] };
+  // The same button in the old page and the new, its value flipped by the press.
+  const control = (value) => ({
+    tagName: "BUTTON", id: "", name: "value", type: "submit", value, getAttribute: () => null, matches: () => true,
+    form: {
+      getAttribute: () => "/tasks/4/set",
+      querySelector: () => ({ value: "today" }),
+      querySelectorAll: () => new Array(buttons),
+    },
+    focus() { seen.focus = value; },
+  });
+  const was = control("1");
+  const fresh = {
+    querySelectorAll: (s) => (s.startsWith("a, button") ? [control("0")] : []),
+    querySelector: (s) => (s.includes(".flash") && flash ? {} : null),
+  };
+  const document = Object.assign(target(), {
+    documentElement: { classList: { add() {} } },
+    getElementById: (id) => (id === "main" ? { contains: () => true, querySelectorAll: () => [], replaceWith() {} } : null),
+    activeElement: was,
+    adoptNode: (node) => node,
+    dispatchEvent() {},
+    createElement: (tag) => {
+      const el = { tag, children: [], append: (c) => el.children.push(c), submit: () => seen.resent.push(el) };
+      return el;
+    },
+    body: { append() {} },
+  });
+  const DOMParser = function () {
+    this.parseFromString = () => ({ getElementById: () => fresh, body: { classList: { contains: () => status !== 401 } } });
+  };
+  const window = Object.assign(target(), { DOMParser, fetch: true, scrollX: 0, scrollY: 500, scrollTo: (x, y) => { seen.scroll = y; } });
+  load("app.js", {
+    document, window, DOMParser, navigator: {}, URLSearchParams, CustomEvent: function () {},
+    location: { href: "", reload() {}, assign() { seen.left = true; } },
+    fetch: async (url, opts) => { seen.accept = opts.headers.Accept; return { status, text: async () => "" }; },
+    FormData: function () { return [["text", "Order flowers"]]; },
+    setTimeout, clearTimeout,
+  });
+  document.emit("submit", {
+    target: { method: "post", getAttribute: (n) => ({ "data-quick": "", action: "/tasks/4/subtasks" })[n] ?? null },
+    submitter: { name: "value", value: "1", getAttribute: () => null }, timeStamp: 1, preventDefault() {},
+  });
+  await tick();
+  return seen;
+}
+
+async function swaps() {
+  let seen = await answered({});
+  assert.strictEqual(seen.accept, "text/html", "the server must know a person typed this");
+  assert.strictEqual(seen.scroll, 500, "the page stays where it was");
+  assert.strictEqual(seen.focus, "0", "a button keeps focus when its value flips");
+  seen = await answered({ buttons: 2 });
+  assert.strictEqual(seen.focus, null, "of two buttons, not the other one");
+  seen = await answered({ flash: true });
+  assert.strictEqual(seen.scroll, 0, "a message must be in view");
+  seen = await answered({ status: 401 });
+  assert(!seen.left, "signed out, the typing must not be dropped");
+  assert.strictEqual(seen.resent.length, 1, "it is sent again as a page");
+  assert.strictEqual(seen.resent[0].action, "/tasks/4/subtasks");
+  assert.deepStrictEqual(seen.resent[0].children.map((i) => i.name + "=" + i.value), ["text=Order flowers", "value=1"]);
+}
+
+selects().then(sentOnce).then(swaps).then(worker).catch((e) => { console.error(e.message); process.exit(1); });

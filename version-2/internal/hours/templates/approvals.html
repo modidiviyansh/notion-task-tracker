@@ -28,12 +28,12 @@
   {{else}}<div class="empty"><p>All caught up. No weeks are waiting.</p></div>{{end}}
 </section>
 
-<section class="card">
+{{if .User.IsAdmin}}<section class="card">
   <h2 class="card-title">Export hours</h2>
   <form method="get" action="/hours/export" class="form-row">
     <label class="field">From <input type="date" name="from" value="{{.Data.From}}" required></label>
     <label class="field">To <input type="date" name="to" value="{{.Data.To}}" required></label>
     <button class="btn">Download CSV</button>
   </form>
-</section>
+</section>{{end}}
 {{end}}

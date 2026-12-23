@@ -249,3 +249,18 @@ func TestPagesStayFast(t *testing.T) {
 		}
 	}
 }
+
+func TestTeamManagerSeesTheTeam(t *testing.T) {
+	env, h := fixture(t)
+	lead := env.AddManager("Tara Lead", "tara@example.com")
+	d, err := h.team(ctx, lead, 1)
+	if err != nil || d.Counts.Open != 5 {
+		t.Fatalf("team: %v %+v", err, d.Counts)
+	}
+	page := env.Get(lead, "/analytics").Body.String()
+	for _, s := range []string{"Person by person", "Omar Other", "Needs an owner"} {
+		if !strings.Contains(page, s) {
+			t.Errorf("missing %q", s)
+		}
+	}
+}

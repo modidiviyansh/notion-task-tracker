@@ -54,7 +54,7 @@ func (e env) task(title string, parent int64, people ...*core.User) int64 {
 func flash(t *testing.T, res *httptest.ResponseRecorder) (kind, message string) {
 	t.Helper()
 	for _, c := range res.Result().Cookies() {
-		if c.Name == "updesk_flash" && c.Value != "" {
+		if c.Name == "__Host-updesk_flash" && c.Value != "" {
 			raw, err := base64.RawURLEncoding.DecodeString(c.Value)
 			if err != nil {
 				t.Fatal(err)

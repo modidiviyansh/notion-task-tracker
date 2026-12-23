@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ type tabInfo struct {
 	Label, Lead, Accent string
 	Empty               string
 	Key                 string // keyboard shortcut
-	adminOnly           bool
+	leadOnly            bool
 }
 
 var tabs = []tabInfo{
@@ -25,7 +26,7 @@ var tabs = []tabInfo{
 	{Tab: store.TabMine, Label: "My work", Lead: "My", Accent: "work.", Empty: "All caught up. Nothing is waiting on you.", Key: "2"},
 	{Tab: store.TabUpcoming, Label: "Upcoming", Lead: "Coming", Accent: "up.", Empty: "Nothing is due this day."},
 	{Tab: store.TabSlipping, Label: "Slipping", Lead: "Catch these", Accent: "up.", Empty: "Nothing is slipping. Keep it up."},
-	{Tab: store.TabUnowned, Label: "Needs an owner", Lead: "Needs an", Accent: "owner.", Empty: "Every open task has an owner.", adminOnly: true},
+	{Tab: store.TabUnowned, Label: "Needs an owner", Lead: "Needs an", Accent: "owner.", Empty: "Every open task has an owner.", leadOnly: true},
 	{Tab: store.TabShipped, Label: "Shipped", Lead: "Shipped", Accent: "work.", Empty: "Nothing shipped yet. The first one is coming up."},
 	{Tab: store.TabAll, Label: "All", Lead: "All", Accent: "tasks.", Empty: "No tasks yet. Press N to add the first one up."},
 }
@@ -39,24 +40,26 @@ type listData struct {
 	Info     tabInfo
 	Tabs     []tabLink
 	Projects []store.Project
-	People   []core.User // for the person filter chip
+	People   []core.User // the person filter, for leads
 
 	Search, Status, Month, Day string
 	ProjectID, PersonID        int64
 	PersonName                 string
 
-	Tasks    []store.Task
+	Tasks    []editable
 	Pager    core.Pager
 	Calendar *calendar
 
 	ClearStatus, ClearPerson, MonthURL string
 }
 
-// keep builds a /tasks link that holds on to the project and search filters.
+// keep builds a /tasks link that holds on to the project, person and search
+// filters.
 func keep(q url.Values, tab store.Tab) string {
 	out := url.Values{"tab": {string(tab)}}
-	for _, k := range []string{"q", "project"} {
-		if v := q.Get(k); v != "" {
+	for _, k := range []string{"q", "project", "person"} {
+		// A task that needs an owner has nobody to filter by.
+		if v := q.Get(k); v != "" && !(k == "person" && tab == store.TabUnowned) {
 			out.Set(k, v)
 		}
 	}
@@ -91,7 +94,7 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 		if t.Tab == tab {
 			d.Info = t
 		}
-		if !t.adminOnly || u.IsAdmin() {
+		if !t.leadOnly || u.IsLead() {
 			d.Tabs = append(d.Tabs, tabLink{Label: t.Label, URL: keep(q, t.Tab), Key: t.Key, Current: t.Tab == tab})
 		}
 	}
@@ -99,7 +102,7 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 	case d.Info.Tab == "":
 		f.app.BadRequest(w, r, u, "There is no such tab.")
 		return
-	case d.Info.adminOnly && !u.IsAdmin():
+	case d.Info.leadOnly && !u.IsLead():
 		f.app.Forbidden(w, r, u)
 		return
 	}
@@ -111,10 +114,22 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 	}
 	if d.PersonID != 0 {
 		// Members are not told the names of people who have left.
-		if p, err := f.store.UserByID(ctx, d.PersonID); err == nil && (p.Active || u.IsAdmin()) {
+		if p, err := f.store.UserByID(ctx, d.PersonID); err == nil && (p.Active || u.IsLead()) {
 			d.PersonName = p.Name
 		}
 		d.ClearPerson = without(q, "person")
+	}
+	team, err := f.store.ActiveUsers(ctx)
+	if err != nil {
+		f.fail(w, r, u, err)
+		return
+	}
+	if u.IsLead() && tab != store.TabUnowned {
+		d.People = team
+		// Someone who has left stays chosen.
+		if d.PersonName != "" && !slices.ContainsFunc(team, func(p core.User) bool { return p.ID == d.PersonID }) {
+			d.People = append(slices.Clip(team), core.User{ID: d.PersonID, Name: d.PersonName})
+		}
 	}
 	if d.Status != "" {
 		d.ClearStatus = without(q, "status")
@@ -149,7 +164,7 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 		f.fail(w, r, u, err)
 		return
 	}
-	d.Tasks, d.Pager = tasks, core.NewPager(r, more)
+	d.Tasks, d.Pager = editables(tasks, team, r.URL.RequestURI()), core.NewPager(r, more)
 	f.views.Render(w, r, u, "list.html", core.Page{Title: title, Nav: "tasks", Data: d})
 }
 

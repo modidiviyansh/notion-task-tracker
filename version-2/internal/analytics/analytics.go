@@ -100,7 +100,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, u *core.User) {
 		h.app.ServerError(w, r, err)
 		return
 	}
-	if u.IsAdmin() {
+	if u.IsLead() {
 		t, err := h.team(ctx, u, core.PageNumber(r))
 		if err != nil {
 			h.app.ServerError(w, r, err)
@@ -206,11 +206,11 @@ func (h *handler) personal(ctx context.Context, u *core.User) (personal, error) 
 	return p, nil
 }
 
-// team is everyone's numbers. Call it for admins only.
+// team is everyone's numbers. Call it for leads only.
 func (h *handler) team(ctx context.Context, u *core.User, page int) (team, error) {
 	var t team
 	var err error
-	if !u.IsAdmin() {
+	if !u.IsLead() {
 		return t, store.ErrForbidden
 	}
 	if t.Counts, err = h.store.Counts(ctx, u, store.Filter{}); err != nil {

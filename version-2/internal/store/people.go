@@ -11,13 +11,13 @@ import (
 	"updesk/internal/core"
 )
 
-const userCols = `id, email, name, role, active`
+const userCols = `id, email, name, role, active, is_manager`
 
 // ActiveUsers lists the team by name, for assignee pickers. Show members names
 // only.
 func (s *Store) ActiveUsers(ctx context.Context) ([]core.User, error) {
 	return collect(ctx, s.app.RDB, func(r *sql.Rows, u *core.User) error {
-		return r.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active)
+		return r.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active, &u.IsManager)
 	}, `SELECT `+userCols+` FROM users WHERE active = 1 ORDER BY name COLLATE NOCASE, id LIMIT 500`)
 }
 
@@ -25,7 +25,7 @@ func (s *Store) ActiveUsers(ctx context.Context) ([]core.User, error) {
 func (s *Store) UserByID(ctx context.Context, id int64) (core.User, error) {
 	var u core.User
 	err := s.app.RDB.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id).
-		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active)
+		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active, &u.IsManager)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}

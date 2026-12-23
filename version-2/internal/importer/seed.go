@@ -157,8 +157,8 @@ func (im *importer) seed(ctx context.Context, size seedSize, path string) error 
 		if i < 2 {
 			u.Role = core.RoleAdmin
 		}
-		id := s.insert(`INSERT INTO users (email, name, role, active, created_at) VALUES (?,?,?,1,?)`,
-			u.Email, fmt.Sprintf("Demo%02d Person", i+1), u.Role, stamp)
+		id := s.insert(`INSERT INTO users (email, name, role, is_manager, active, created_at) VALUES (?,?,?,?,1,?)`,
+			u.Email, fmt.Sprintf("Demo%02d Person", i+1), u.Role, i == 2, stamp) // one team manager
 		s.insert(`INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?,?,?,?)`,
 			hashed(u.Session), id, core.Stamp(now.Add(30*24*time.Hour)), stamp)
 		grant := s.insert(`INSERT INTO oauth_grants (user_id, client_id, client_name, created_at) VALUES (?,?,?,?)`,

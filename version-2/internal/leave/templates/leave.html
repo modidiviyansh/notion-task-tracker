@@ -1,7 +1,7 @@
 {{define "content"}}
 <header class="page-head">
   <div><p class="kicker">UpLeave</p><h1>Time <em>off.</em></h1></div>
-  {{if .User.IsAdmin}}<div class="row"><a class="btn" href="/leave/approvals">Approvals{{if .Data.Waiting}} <span class="pill pill-warn">{{.Data.Waiting}}</span>{{end}}</a></div>{{end}}
+  {{if .User.IsLead}}<div class="row"><a class="btn" href="/leave/approvals">Approvals{{if .Data.Waiting}} <span class="pill pill-warn">{{.Data.Waiting}}</span>{{end}}</a></div>{{end}}
 </header>
 
 {{with .Data.Error}}<p class="flash flash-error" role="alert">{{.}}</p>{{end}}
@@ -19,7 +19,7 @@
     </div>
     <label class="check"><input type="checkbox" name="half_day" value="1"{{if .Data.Form.Half}} checked{{end}}> Half day (one day only)</label>
     <label class="field">Reason <textarea name="reason" maxlength="500">{{"\n"}}{{.Data.Form.Reason}}</textarea></label>
-    <p class="hint">Only you and admins see the kind and reason. Leave "To" empty for one day.</p>
+    <p class="hint">Only you and whoever approves it see the kind and reason. Leave "To" empty for one day.</p>
     <div class="row end"><button class="btn btn-primary">Send request</button></div>
   </form>
 </section>
@@ -44,7 +44,7 @@
     {{range .Data.Mine}}<tr>
       <td class="nowrap mono">{{date .Start}}{{if ne .Start .End}} to {{date .End}}{{end}}{{if .Half}}, half day{{end}}</td>
       <td>{{kindLabel .Kind}}</td>
-      <td>{{.Reason}}{{if .Note}}<br><span class="muted">Admin: {{.Note}}</span>{{end}}</td>
+      <td>{{.Reason}}{{if .Note}}<br><span class="muted">Reply: {{.Note}}</span>{{end}}</td>
       <td><span class="pill{{if eq .Status "approved"}} pill-ok{{else if eq .Status "pending"}} pill-warn{{else if eq .Status "rejected"}} pill-bad{{end}}">{{leaveLabel .Status}}</span></td>
       <td class="right">{{if eq .Status "pending"}}<form method="post" action="/leave/{{.ID}}/cancel"><button class="btn btn-sm btn-ghost" data-confirm="Cancel this request?">Cancel request</button></form>{{end}}</td>
     </tr>{{end}}

@@ -10,8 +10,9 @@
     <label class="field">Email <input type="email" name="email" value="{{.Typed.Email}}" required maxlength="254"{{if or .Self .Listed}} readonly{{end}}></label>
     <label class="field">Role
       <select name="role">
-        {{if not (or .Self .Listed)}}<option value="member"{{if eq .Typed.Role "member"}} selected{{end}}>Member</option>{{end}}
-        <option value="admin"{{if eq .Typed.Role "admin"}} selected{{end}}>Admin</option>
+        {{if not (or .Self .Listed)}}<option value="member"{{if eq .Typed.RoleChoice "member"}} selected{{end}}>Member</option>
+        <option value="manager"{{if eq .Typed.RoleChoice "manager"}} selected{{end}}>Team manager</option>{{end}}
+        <option value="admin"{{if eq .Typed.RoleChoice "admin"}} selected{{end}}>Admin</option>
         {{if and (or .Self .Listed) (eq .Person.Role "member")}}<option value="member" selected>Member</option>{{end}}
       </select>
     </label>

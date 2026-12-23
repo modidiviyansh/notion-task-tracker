@@ -120,7 +120,7 @@ func TestPersonChipHidesLeaversFromMembers(t *testing.T) {
 	body := e.page(e.Member, path, 200)
 	lacks(t, body, "Omar Other")
 	has(t, body, `title="Remove this filter">Person &times;</a>`)
-	has(t, e.page(e.Admin, path, 200), "Person: Omar Other")
+	has(t, e.page(e.Admin, path, 200), `value="`+id64(e.Other.ID)+`" selected>Omar Other</option>`)
 }
 
 // The 1, 2, 3 and Esc shortcuts hold back only for forms marked data-guard.

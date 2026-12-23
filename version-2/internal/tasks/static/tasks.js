@@ -13,6 +13,7 @@
   }
   document.addEventListener("input", markDirty);
   document.addEventListener("change", markDirty);
+  document.addEventListener("updesk:swap", function () { dirty = false; }); // the typing is gone
 
   document.addEventListener("keydown", function (e) {
     if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -45,62 +46,52 @@
     }
   });
 
-  var board = document.querySelector(".board");
-  if (!board) return;
+  wire();
+  document.addEventListener("updesk:swap", wire); // a swapped page has a new board
 
-  var scrollKey = "updesk-board-scroll";
-  try {
-    var saved = JSON.parse(sessionStorage.getItem(scrollKey));
-    sessionStorage.removeItem(scrollKey);
-    if (saved) {
-      board.scrollLeft = saved.x;
-      window.scrollTo(0, saved.y);
+  function wire() {
+    var board = document.querySelector(".board");
+    if (!board) return;
+
+    var dragged = null;
+    board.querySelectorAll(".task-card").forEach(function (card) { card.draggable = true; });
+
+    function highlight(column) {
+      board.querySelectorAll(".column.is-over").forEach(function (c) {
+        if (c !== column) c.classList.remove("is-over");
+      });
+      if (column) column.classList.add("is-over");
     }
-  } catch (err) { /* storage is off */ }
-  board.addEventListener("submit", function () {
-    try {
-      sessionStorage.setItem(scrollKey, JSON.stringify({ x: board.scrollLeft, y: window.scrollY }));
-    } catch (err) { /* storage is off */ }
-  });
 
-  var dragged = null;
-  board.querySelectorAll(".task-card").forEach(function (card) { card.draggable = true; });
-
-  function highlight(column) {
-    board.querySelectorAll(".column.is-over").forEach(function (c) {
-      if (c !== column) c.classList.remove("is-over");
+    board.addEventListener("dragstart", function (e) {
+      dragged = e.target.closest && e.target.closest(".task-card");
+      if (!dragged) return;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", dragged.querySelector(".key").textContent);
+      dragged.classList.add("is-dragging");
     });
-    if (column) column.classList.add("is-over");
+    board.addEventListener("dragend", function () {
+      if (dragged) dragged.classList.remove("is-dragging");
+      dragged = null;
+      highlight(null);
+    });
+    board.addEventListener("dragover", function (e) {
+      var column = dragged && e.target.closest(".column");
+      if (!column) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      highlight(column);
+    });
+    board.addEventListener("drop", function (e) {
+      var column = dragged && e.target.closest(".column");
+      if (!column) return;
+      e.preventDefault();
+      highlight(null);
+      if (column === dragged.closest(".column")) return;
+      var menu = dragged.querySelector("select[name=status]");
+      menu.value = column.dataset.status;
+      column.querySelector(".column-body").prepend(dragged);
+      menu.form.requestSubmit();
+    });
   }
-
-  board.addEventListener("dragstart", function (e) {
-    dragged = e.target.closest && e.target.closest(".task-card");
-    if (!dragged) return;
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", dragged.querySelector(".key").textContent);
-    dragged.classList.add("is-dragging");
-  });
-  board.addEventListener("dragend", function () {
-    if (dragged) dragged.classList.remove("is-dragging");
-    dragged = null;
-    highlight(null);
-  });
-  board.addEventListener("dragover", function (e) {
-    var column = dragged && e.target.closest(".column");
-    if (!column) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
-    highlight(column);
-  });
-  board.addEventListener("drop", function (e) {
-    var column = dragged && e.target.closest(".column");
-    if (!column) return;
-    e.preventDefault();
-    highlight(null);
-    if (column === dragged.closest(".column")) return;
-    var menu = dragged.querySelector("select[name=status]");
-    menu.value = column.dataset.status;
-    column.querySelector(".column-body").prepend(dragged);
-    menu.form.requestSubmit();
-  });
 })();

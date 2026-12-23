@@ -7,10 +7,11 @@ import (
 	"time"
 
 	"updesk/internal/core"
+	"updesk/internal/core/coretest"
 )
 
 // seed fills the database with a few thousand rows of everything UpNext reads.
-func seed(t *testing.T) func(u *core.User, path string) {
+func seed(t *testing.T) (func(u *core.User, path string), *coretest.Env) {
 	env := setup(t)
 	stamp := core.Stamp(now)
 	for _, q := range []string{
@@ -27,10 +28,19 @@ func seed(t *testing.T) func(u *core.User, path string) {
 		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 3000)
 		 INSERT INTO leave_requests (user_id, kind, start_date, end_date, status, created_at)
 		 SELECT ?1, 'casual', date('2020-01-01', '+' || i || ' days'), date('2020-01-01', '+' || i || ' days'), 'approved', ?2 FROM n`,
+		// Work for the team view: requests, weeks, tasks nobody has, and picks.
+		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 100)
+		 INSERT INTO leave_requests (user_id, kind, start_date, end_date, status, created_at)
+		 SELECT ?3, 'casual', date('2027-01-01', '+' || i || ' days'), date('2027-01-01', '+' || i || ' days'), 'pending', ?2 FROM n`,
+		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 100)
+		 INSERT INTO timesheets (user_id, week_start, status, submitted_at)
+		 SELECT ?1, date('2025-01-06', '+' || (i * 7) || ' days'), 'submitted', ?2 FROM n`,
+		`DELETE FROM task_assignees WHERE task_id % 10 = 1 AND ?1 > 0 AND ?2 <> '' AND ?3 > 0`,
+		`INSERT INTO day_plan (user_id, task_id, day) SELECT ?1, id, '2026-12-22' FROM tasks WHERE id % 50 = 0 AND ?2 <> '' AND ?3 > 0`,
 	} {
 		exec(t, env, q, env.Member.ID, stamp, env.Other.ID)
 	}
-	return func(u *core.User, path string) {
+	check := func(u *core.User, path string) {
 		if u == nil {
 			u = env.Member
 		}
@@ -50,14 +60,18 @@ func seed(t *testing.T) func(u *core.User, path string) {
 			t.Errorf("%s took %v", path, best)
 		}
 	}
+	return check, env
 }
 
 func TestPagesStayFast(t *testing.T) {
 	if testing.Short() || raceEnabled || os.Getenv("CI") != "" {
 		t.Skip("timing test") // a shared CI runner is too uneven to time
 	}
-	check := seed(t)
-	check(nil, "/")
+	check, env := seed(t)
+	check(nil, "/") // My day
+	check(nil, "/?page=10")
+	check(env.Admin, "/") // Team today
+	check(env.Admin, "/?view=mine")
 	check(nil, "/notices")
 	check(nil, "/notices?page=50")
 	check(nil, "/links")

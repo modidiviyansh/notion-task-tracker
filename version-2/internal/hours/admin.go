@@ -30,15 +30,16 @@ type queueData struct {
 func (h *handler) queue(w http.ResponseWriter, r *http.Request, u *core.User) {
 	today := h.app.Today()
 	d := queueData{From: today[:8] + "01", To: today}
+	may, args := core.Decides(u, "p")
 	rows, err := h.app.RDB.QueryContext(r.Context(), `SELECT s.user_id, p.name, s.week_start, s.submitted_at,
 			COALESCE(sum(e.minutes),0), count(e.id)
 		FROM timesheets s
 		JOIN users p ON p.id = s.user_id
 		LEFT JOIN time_entries e ON e.user_id = s.user_id AND e.day BETWEEN s.week_start AND date(s.week_start, '+6 days')
-		WHERE s.status = 'submitted'
+		WHERE s.status = 'submitted' AND `+may+`
 		GROUP BY s.user_id, s.week_start
 		ORDER BY s.week_start, p.name COLLATE NOCASE, s.user_id
-		LIMIT ? OFFSET ?`, core.PageSize+1, (core.PageNumber(r)-1)*core.PageSize)
+		LIMIT ? OFFSET ?`, append(args, core.PageSize+1, (core.PageNumber(r)-1)*core.PageSize)...)
 	if err != nil {
 		h.app.ServerError(w, r, err)
 		return
@@ -86,8 +87,9 @@ func (h *handler) review(w http.ResponseWriter, r *http.Request, u *core.User) {
 
 func (h *handler) renderReview(w http.ResponseWriter, r *http.Request, u *core.User, user int64, week string, d reviewData, status int) {
 	d.UserID = user
+	may, args := core.Decides(u, "p")
 	err := h.app.RDB.QueryRowContext(r.Context(), `SELECT p.name FROM timesheets s JOIN users p ON p.id = s.user_id
-		WHERE s.user_id = ? AND s.week_start = ?`, user, week).Scan(&d.Name)
+		WHERE s.user_id = ? AND s.week_start = ? AND `+may, append([]any{user, week}, args...)...).Scan(&d.Name)
 	if errors.Is(err, sql.ErrNoRows) {
 		h.app.NotFound(w, r, u)
 		return
@@ -104,8 +106,9 @@ func (h *handler) renderReview(w http.ResponseWriter, r *http.Request, u *core.U
 }
 
 // decide approves or sends back a submitted week. submitted_at in the form ties
-// the decision to what the admin was looking at: a week sent back, changed and
-// submitted again since then is not decided by an old page.
+// the decision to what the lead was looking at: a week sent back, changed and
+// submitted again since then is not decided by an old page. A week this lead may
+// not decide is "not found". "next", a local path, says where to go back to.
 func (h *handler) decide(w http.ResponseWriter, r *http.Request, u *core.User, status, ok string) {
 	ctx := r.Context()
 	user, week, valid := target(r)
@@ -121,6 +124,16 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, u *core.User, s
 	}
 	if err == nil {
 		err = h.app.Tx(ctx, func(tx *sql.Tx) error {
+			may, args := core.Decides(u, "p")
+			var one int
+			err := tx.QueryRowContext(ctx, `SELECT 1 FROM users p WHERE p.id = ? AND `+may,
+				append([]any{user}, args...)...).Scan(&one)
+			if errors.Is(err, sql.ErrNoRows) {
+				return errNotFound
+			}
+			if err != nil {
+				return err
+			}
 			s, err := readSheet(ctx, tx, user, week)
 			switch {
 			case err != nil:
@@ -144,7 +157,11 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, u *core.User, s
 		h.renderReview(w, as, u, user, week, reviewData{Fix: string(no), Reason: r.PostFormValue("note")}, http.StatusBadRequest)
 		return
 	}
-	h.done(w, r, u, "/hours/approvals", ok, err)
+	back := "/hours/approvals"
+	if next := r.PostFormValue("next"); next != "" {
+		back = core.SafeNext(next)
+	}
+	h.done(w, r, u, back, ok, err)
 }
 
 func (h *handler) approve(w http.ResponseWriter, r *http.Request, u *core.User) {

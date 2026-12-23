@@ -1,7 +1,7 @@
 // Package hours: UpHours. A person logs time against tasks they can see,
-// submits a week, and an admin approves it or sends it back. A submitted or
-// approved week is locked. Every write checks its rules and changes the row in
-// one write transaction.
+// submits a week, and an admin or a team manager (core.Decides says whose)
+// approves it or sends it back. A submitted or approved week is locked. Every
+// write checks its rules and changes the row in one write transaction.
 package hours
 
 import (
@@ -31,10 +31,10 @@ func Register(app *core.App) {
 	app.Page("POST /hours/submit", h.submit)
 	app.Page("POST /hours/{id}/delete", h.remove)
 
-	app.AdminPage("GET /hours/approvals", h.queue)
-	app.AdminPage("GET /hours/approvals/{user}/{week}", h.review)
-	app.AdminPage("POST /hours/approvals/{user}/{week}/approve", h.approve)
-	app.AdminPage("POST /hours/approvals/{user}/{week}/reject", h.reject)
+	app.LeadPage("GET /hours/approvals", h.queue)
+	app.LeadPage("GET /hours/approvals/{user}/{week}", h.review)
+	app.LeadPage("POST /hours/approvals/{user}/{week}/approve", h.approve)
+	app.LeadPage("POST /hours/approvals/{user}/{week}/reject", h.reject)
 	app.AdminPage("GET /hours/export", h.export)
 }
 

@@ -86,7 +86,7 @@ func (e env) post(u *core.User, path string, form url.Values, status int) *httpt
 
 func flash(res *httptest.ResponseRecorder) string {
 	for _, c := range res.Result().Cookies() {
-		if c.Name == "updesk_flash" {
+		if c.Name == "__Host-updesk_flash" {
 			raw, _ := base64.RawURLEncoding.DecodeString(c.Value)
 			return string(raw)
 		}
@@ -366,7 +366,7 @@ func TestStatusSubtasksAndComments(t *testing.T) {
 	path := "/tasks/" + id64(id)
 
 	res := e.post(e.Member, path+"/subtasks", url.Values{"text": {"Book the hall friday p2"}}, 303)
-	if res.Header().Get("Location") != path+"?add=1#subtasks" {
+	if res.Header().Get("Location") != path+"?add=1" { // no #fragment, so autofocus works
 		t.Error(res.Header().Get("Location"))
 	}
 	sub := e.task(2)

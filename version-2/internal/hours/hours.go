@@ -263,7 +263,7 @@ type pageData struct {
 	Today     string   // the latest day that can be logged
 	CanSubmit bool     // open, has hours, not in the future
 	SentBack  []string // other weeks waiting to be fixed
-	Waiting   int      // weeks for an admin to decide
+	Waiting   int      // weeks for this lead to decide
 	Typed     typed
 }
 
@@ -326,9 +326,10 @@ func (h *handler) renderWeek(w http.ResponseWriter, r *http.Request, u *core.Use
 		return
 	}
 	rows.Close() // free the reader before the next query
-	if u.IsAdmin() {
-		if err := h.app.RDB.QueryRowContext(ctx, `SELECT count(*) FROM timesheets WHERE status = 'submitted'`).
-			Scan(&d.Waiting); err != nil {
+	if u.IsLead() {
+		may, args := core.Decides(u, "p")
+		if err := h.app.RDB.QueryRowContext(ctx, `SELECT count(*) FROM timesheets s JOIN users p ON p.id = s.user_id
+			WHERE s.status = 'submitted' AND `+may, args...).Scan(&d.Waiting); err != nil {
 			h.app.ServerError(w, r, err)
 			return
 		}
@@ -481,5 +482,5 @@ func (h *handler) submit(w http.ResponseWriter, r *http.Request, u *core.User) {
 			return err
 		})
 	}
-	h.done(w, r, u, weekURL(week), "Week submitted. It is locked while an admin looks.", err)
+	h.done(w, r, u, weekURL(week), "Week submitted. It is locked while it waits for approval.", err)
 }

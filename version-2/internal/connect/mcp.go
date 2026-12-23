@@ -38,12 +38,12 @@ func (s *service) verify(ctx context.Context, token string, _ *http.Request) (*a
 	var lastUsed string
 	now := s.app.Now()
 	err := s.app.RDB.QueryRowContext(ctx, `
-		SELECT u.id, u.email, u.name, u.role, u.active, g.id, COALESCE(g.last_used_at, '')
+		SELECT u.id, u.email, u.name, u.role, u.active, u.is_manager, g.id, COALESCE(g.last_used_at, '')
 		FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id JOIN users u ON u.id = g.user_id
 		WHERE t.token_hash = ? AND t.kind = 'access' AND t.expires_at > ? AND t.resource = ?
 			AND g.revoked_at IS NULL AND u.active = 1`,
 		hashed(token), core.Stamp(now), s.resource).
-		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active, &grant, &lastUsed)
+		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active, &u.IsManager, &grant, &lastUsed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errToken
 	}

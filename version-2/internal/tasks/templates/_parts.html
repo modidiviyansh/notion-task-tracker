@@ -7,6 +7,44 @@
 
 {{define "task-context"}}{{if .ParentID}}<span class="truncate">in {{if .ParentVisible}}<a href="/tasks/{{.ParentID}}">{{taskkey .ParentID}} {{.ParentTitle}}</a>{{else}}{{taskkey .ParentID}} {{.ParentTitle}}{{end}}</span>{{end}}{{if .ProjectName}}<span class="nowrap">#{{.ProjectSlug}}</span>{{end}}{{if .Subtasks}}<span class="nowrap" title="Subtasks done">{{.SubtasksDone}}/{{.Subtasks}}</span>{{end}}{{end}}
 
+{{/* The controls of a row or card take an editable. Each is its own form, so only what was changed is sent. */}}
+{{define "task-tick"}}{{if ne .Status "archived"}}<form method="post" action="/tasks/{{.ID}}/set" data-quick>
+  <input type="hidden" name="field" value="status">
+  <input type="hidden" name="next" value="{{.Here}}">
+  <button class="tick{{if eq .Status "done"}} is-on{{end}}" name="value" value="{{if eq .Status "done"}}todo{{else}}done{{end}}" aria-label="{{if eq .Status "done"}}Reopen{{else}}Mark done{{end}}: {{.Title}}" title="{{if eq .Status "done"}}Reopen{{else}}Mark done{{end}}"></button>
+</form>{{end}}{{end}}
+
+{{define "task-edit"}}<div class="edit">
+  <form class="e-status" method="post" action="/tasks/{{.ID}}/status" data-quick>
+    <input type="hidden" name="next" value="{{.Here}}">
+    <select name="status" aria-label="Status of {{.Key}}">{{$status := .Status}}{{range statuses}}<option value="{{.}}"{{if eq . $status}} selected{{end}}>{{status .}}</option>{{end}}</select>
+    <button class="btn btn-sm no-js">Save</button>
+  </form>
+  <form class="e-priority" method="post" action="/tasks/{{.ID}}/set" data-quick>
+    <input type="hidden" name="field" value="priority">
+    <input type="hidden" name="next" value="{{.Here}}">
+    <select name="value"{{if eq .Priority 1}} class="is-urgent"{{end}} aria-label="Priority of {{.Key}}"><option value="0">No priority</option>{{$priority := .Priority}}{{range priorities}}<option value="{{.}}"{{if eq . $priority}} selected{{end}}>{{priority .}}</option>{{end}}</select>
+    <button class="btn btn-sm no-js">Save</button>
+  </form>
+  {{if gt (len .Assignees) 1}}<a class="e-owner" href="/tasks/{{.ID}}" title="{{range $i, $p := .Assignees}}{{if $i}}, {{end}}{{$p.Name}}{{end}}">several owners</a>
+  {{else}}<form class="e-owner" method="post" action="/tasks/{{.ID}}/set" data-quick>
+    <input type="hidden" name="field" value="assignee">
+    <input type="hidden" name="next" value="{{.Here}}">
+    <select name="value"{{if and .Open (not .Assignees)}} class="is-empty"{{end}} aria-label="Owner of {{.Key}}"><option value="0">No owner</option>{{$owner := .Owner}}{{range .Owners}}<option value="{{.ID}}"{{if eq .ID $owner}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+    <button class="btn btn-sm no-js">Save</button>
+  </form>{{end}}
+  <form class="e-due" method="post" action="/tasks/{{.ID}}/set" data-quick>
+    <input type="hidden" name="field" value="due">
+    <input type="hidden" name="next" value="{{.Here}}">
+    <input type="date" name="value" value="{{.DueDate}}"{{if .Overdue}} class="is-late"{{end}} aria-label="Due date of {{.Key}}">
+    <button class="btn btn-sm no-js">Save</button>
+  </form>
+</div>{{end}}
+
+{{/* A posted form (all but "anyway") as hidden fields, to ask first and send again. */}}
+{{define "send-again"}}{{range $name, $values := .}}{{if ne $name "anyway"}}{{range $values}}<input type="hidden" name="{{$name}}" value="{{.}}">
+    {{end}}{{end}}{{end}}{{end}}
+
 {{define "task-preview"}}
 <div class="row">
   {{if .Title}}<strong>{{.Title}}</strong>{{else}}<span class="muted">Add a few words for the title.</span>{{end}}

@@ -68,7 +68,7 @@
         {{template "task-who" .}}
       </li>{{end}}
     </ul>{{end}}
-    <form class="row add-sub" method="post" action="/tasks/{{.Task.ID}}/subtasks" data-guard>
+    <form class="row add-sub" method="post" action="/tasks/{{.Task.ID}}/subtasks" data-guard data-quick>
       <input class="grow" type="text" name="text" required maxlength="500" autocomplete="off" placeholder="Add a subtask: title, friday, p2, @name" aria-label="New subtask"{{if .AddSub}} autofocus{{end}}>
       <button class="btn">Add</button>
     </form>
@@ -95,7 +95,7 @@
 
 <aside class="task-side">
   <section class="card" id="hours">
-    <div class="row between"><h2 class="card-title">{{if $.User.IsAdmin}}Hours{{else}}Your hours{{end}}</h2><span class="mono">{{duration .Task.Minutes}}</span></div>
+    <div class="row between"><h2 class="card-title">{{if $.User.IsLead}}Hours{{else}}Your hours{{end}}</h2><span class="mono">{{duration .Task.Minutes}}</span></div>
     <form class="log-time" method="post" action="/hours" data-guard>
       <input type="hidden" name="task_id" value="{{.Task.ID}}">
       <input type="hidden" name="next" value="/tasks/{{.Task.ID}}#hours">
@@ -107,7 +107,7 @@
     {{if .Hours}}<ul class="list">
       {{range .Hours}}<li class="list-row">
         <span class="mono">{{date .Day}}</span>
-        <span class="grow">{{if $.User.IsAdmin}}<strong>{{.Person}}</strong> {{end}}{{if ne .TaskID $.Data.Task.ID}}<span class="key">{{taskkey .TaskID}}</span> {{end}}<span class="muted">{{.Note}}</span></span>
+        <span class="grow">{{if $.User.IsLead}}<strong>{{.Person}}</strong> {{end}}{{if ne .TaskID $.Data.Task.ID}}<span class="key">{{taskkey .TaskID}}</span> {{end}}<span class="muted">{{.Note}}</span></span>
         <span class="mono">{{duration .Minutes}}</span>
       </li>{{end}}
     </ul>{{if .MoreHours}}<p class="hint">Showing the latest entries. See UpHours for the rest.</p>{{end}}{{end}}

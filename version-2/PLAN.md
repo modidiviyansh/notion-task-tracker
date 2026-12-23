@@ -8,10 +8,10 @@ The Uplift Co's internal team app. Version 2 of the Notion system described in [
 |---|---|
 | Name | UpDesk. Menu names use "up": UpNext, UpBoard, UpTasks, UpDocs, UpHours, UpLeave, Uplytics, UpNotices, UpLinks, UpConnect, UpTeam |
 | Sign-in | 6-digit code emailed through Resend. Only addresses added by an admin |
-| Roles | `admin`, `member` |
-| Visibility | A member sees only their own work. Documents are shared |
-| Hours | Logged per task per day; a week is submitted, then an admin approves and locks it |
-| Leave | Request, then an admin approves or rejects. No balances |
+| Roles | Member, Team manager, Admin. Stored as `role` (`admin`, `member`) plus `is_manager` |
+| Visibility | A member sees only their own work; a lead (admin or team manager) sees all. Documents are shared |
+| Hours | Logged per task per day; a week is submitted, then an admin or a team manager approves and locks it |
+| Leave | Request, then an admin or a team manager approves or rejects. No balances |
 | Google Chat | Alerts and notices only. No task form in Chat |
 | Claude | All staff connect their own Claude and sign in; tasks carry their name |
 | Limit | 10 concurrent users, app container under 100 MB RAM |
@@ -58,7 +58,9 @@ Each feature package exposes `Register(app *core.App)`, embeds its own templates
 
 `core.App` holds config, a writer pool (`DB`, one connection, immediate transactions), a reader pool (`RDB`, four), the mux, the IST location and an overridable `Now`.
 
-- `app.Page(pattern, func(w, r, *core.User))` requires sign-in; `app.AdminPage(...)` requires admin; `app.Public(pattern, http.HandlerFunc)`.
+- `app.Page(pattern, func(w, r, *core.User))` requires sign-in; `app.LeadPage(...)` requires a lead; `app.AdminPage(...)` requires admin; `app.Public(pattern, http.HandlerFunc)`.
+- `User.IsLead()` is true for admins and team managers. `core.Decides(u, alias)` is the SQL condition for whose hours and leave u may approve; writes check it inside their transaction.
+- `app.Flash` queues a message; `app.FlashUndo` one with an Undo button (a task field, through `POST /tasks/{id}/set`).
 - `app.Views(fsys, "page.html", ...)` parses pages against the shared layout; `views.Render(w, r, user, "page.html", core.Page{Title, Nav, Data})`. A page defines `content`, and may define `head`.
 - `app.Static("tasks", fsys)` serves embedded files at `/static/tasks/`.
 - `app.Markdown(src) template.HTML`: goldmark, raw HTML off, `UP-12` linked to `/tasks/12`, unsafe link schemes removed.
@@ -68,15 +70,17 @@ Each feature package exposes `Register(app *core.App)`, embeds its own templates
 
 ## Data
 
-The first migration creates every table, so feature packages add none.
+Migrations live in core, so feature packages add none. The live database holds real data: every change is a new, additive migration; never edit an old one or rebuild a table.
 
 ```sql
-users(id, email UNIQUE NOCASE, name, role admin|member, active, created_at)
+users(id, email UNIQUE NOCASE, name, role admin|member, active, created_at, is_manager 0|1)
+day_plan(user_id, task_id, day, PK(user_id, task_id))           -- picked for the day; counts while the task is open
 login_codes(email PK NOCASE, code_hash, expires_at, attempts, sent_at)
 sessions(token_hash PK, user_id, expires_at, created_at)
 projects(id, name UNIQUE NOCASE, slug UNIQUE NOCASE, archived, created_at)
 tasks(id AUTOINCREMENT, project_id NULL, parent_id NULL, title, body, status, priority 0..4, due_date NULL,
-      completed_at NULL, created_by, updated_by, created_at, updated_at, source web|claude|import, external_id UNIQUE NULL)
+      completed_at NULL, created_by, updated_by, created_at, updated_at, source web|claude|import, external_id UNIQUE NULL,
+      reopened_from NULL)  -- the completed_at a reopen cleared, for its Undo
   -- status: backlog, todo, doing, review, done, archived.  priority 0 = none, 1 = urgent.
 task_assignees(task_id, user_id)
 comments(id, task_id, user_id, body, created_at)
@@ -100,27 +104,30 @@ Derived, never stored: subtask progress, hours rolled up to the parent, and Deli
 
 ## Visibility (in `store` only)
 
-- Admin: everything.
+- Admin and team manager: everything.
 - Member: a task they created or are assigned to, or whose parent they created or are assigned to. Anything else returns "not found", everywhere: pages, search, documents' task links, hours, analytics, Claude.
 - A member assigned only to a subtask sees the parent's key and title as plain text.
 - Members can edit, comment on and log hours on any task they can see. Only admins delete, and only admins manage projects.
-- Hours and leave reasons: the owner and admins. Approved leave shows name and dates (never the reason or kind) to everyone.
+- A lead assigns tasks, filters by person, sees "Needs an owner", team analytics and all hours on a task.
+- A team manager approves or sends back the hours and leave of members only: never their own, another manager's or an admin's.
+- Admin only: people and roles, projects, import and export (with the hours CSV), deleting tasks and documents, notices, app links.
+- Hours: the owner and leads. Leave kind and reason: the owner and whoever may decide the request. Approved leave shows name and dates (never the reason or kind) to everyone.
 
 ## Screens
 
 - **Shell:** dark ink sidebar (logo on a white tile): UpNext, UpBoard, UpTasks, UpDocs, UpHours, UpLeave, Uplytics, UpNotices, UpLinks; admins also see UpTeam; bottom: UpConnect, theme switch, sign out. A search box and an "UpAdd" button on every page. Phone: top bar with a menu.
-- **UpNext** (`/`): greeting, notices, my urgent and due tasks, this week's hours, who is away, app links.
-- **UpBoard** (`/board`): columns Backlog, To Do, In Progress, In Review, Done (last 14 days). Drag between columns; a status menu on each card for touch. Filter by project; admins also by person.
-- **UpTasks** (`/tasks`): tabs Focus (open, by priority then due date), My work, Upcoming (month calendar by due date), Slipping, Needs an owner (admins), Shipped (with Delivery), All. Search and project filter.
-- **Task** (`/tasks/{id}`): title, status, priority, assignees, due date, project, description (new tasks start with "Done looks like / Next step / Links"), subtasks with add-in-place, comments, hours, GitHub links, documents that mention it.
+- **UpNext** (`/`): greeting, notices and app links, then **Team today** for leads (what needs them, each person's load, the most overdue tasks) or **My day** (open tasks in groups, add a task for today, hours, who is away). A lead switches with `/?view=mine`. See [WAVE1.md](WAVE1.md).
+- **UpBoard** (`/board`): columns Backlog, To Do, In Progress, In Review, Done (last 14 days). Drag between columns; a status menu on each card for touch. Filter by project; leads also by person.
+- **UpTasks** (`/tasks`): tabs Focus (open, by priority then due date), My work, Upcoming (month calendar by due date), Slipping, Needs an owner (leads), Shipped (with Delivery), All. Search and project filter.
+- **Task** (`/tasks/{id}`): title, status, priority, assignees, due date, project, description (new tasks start with "Done looks like / Next step / Links"), subtasks with add-in-place (marking a task done while some are open asks first), comments, hours, GitHub links, documents that mention it.
 - **UpAdd:** Ctrl/Cmd+K or N opens a one-line box. Smart parsing with a live preview: dates ("tomorrow", "next fri", "5 jan", "05/01", "in 3 days", "eow", "eom"), priority ("p1", "!urgent"), person ("@name"), project ("#slug"). Nothing is invented: no date or priority unless typed. Assignee defaults to the creator.
 - **UpDocs** (`/docs`): page tree, Markdown editor with preview, full-text search, revisions, warning when someone else saved first. Mentioning `UP-12` links doc and task both ways.
-- **UpHours** (`/hours`): a week view of my entries, add entry (task, day, hours, note), submit week. Submitted and approved weeks are locked. Admins: approve or reject submitted weeks, CSV export by date range.
-- **UpLeave** (`/leave`): request (kind, from, to, half day, reason), my history, cancel while pending; who is away. Admins: pending queue. Overlapping requests are refused.
-- **Uplytics** (`/analytics`): for members, their own open, slipping and shipped counts, on-time rate, hours by week and by task. For admins, also the team: Slipping, Needs an owner, Open, Shipped this week; open work by priority; workload and hours per person; delivery record; hours per project. Bars are HTML and CSS; no chart library.
+- **UpHours** (`/hours`): a week view of my entries, add entry (task, day, hours, note), submit week. Submitted and approved weeks are locked. Leads: approve or reject the weeks they may decide. Admins: CSV export by date range.
+- **UpLeave** (`/leave`): request (kind, from, to, half day, reason), my history, cancel while pending; who is away. Leads: the pending queue they may decide. Overlapping requests are refused.
+- **Uplytics** (`/analytics`): for members, their own open, slipping and shipped counts, on-time rate, hours by week and by task. For leads, also the team: Slipping, Needs an owner, Open, Shipped this week; open work by priority; workload and hours per person; delivery record; hours per project. Bars are HTML and CSS; no chart library.
 - **UpNotices** (`/notices`): admins post, pin, expire and delete; optional "also post to Google Chat" (on by default).
 - **UpLinks** (`/links`): admins add, order and remove. Seeded: The Uplift Co (theupliftco.com), GCM Convent School (www.gcmconventschool.in), Smart Pay (pay.gcmconventschool.in), uLib (ulib.gcmconventschool.in), GCM Notified (notify.gcmconventschool.in).
-- **UpTeam** (`/team`): admins add people (name, email, role), edit, deactivate (ends their sessions and Claude access), manage projects, import and export CSV.
+- **UpTeam** (`/team`): admins add people (name, email, role: Member, Team manager or Admin), edit, deactivate (ends their sessions and Claude access), manage projects, import and export CSV.
 - **UpConnect** (`/connect`): how to add the connector to Claude, and the person's connected apps with Disconnect.
 
 ## Sign-in
@@ -154,10 +161,10 @@ Admin upload on UpTeam (preview, then apply) and `updesk import file.csv`. Sourc
 
 From theupliftco.com. Tokens: ink `#050a1f`, ink-2 `#0b1335`, navy `#0329a6`, blue `#0a2cf0`, sky `#4e97e4`, gold `#ffc531`, paper `#f3efe6`, paper-2 `#e9e3d6`, white. Fonts from Google Fonts: Bricolage Grotesque (interface; headings 800 with tight tracking), Instrument Serif italic (one accent word in a page heading), JetBrains Mono (keys, dates, hours, small uppercase kickers with a gold dot).
 
-- Light: page paper, cards white, text ink, muted `#565c70`, primary button blue with white text.
+- Light: page paper, cards white, text ink, muted `#565c70`, primary button gold with ink text.
 - Dark: page ink, cards ink-2, muted `#9ea3b8`, primary button gold with ink text, links sky.
 - Gold is never text on a light background (use `#8a5d00`); blue is never text on dark.
-- Pill buttons and chips, 10px cards, 6px inputs, 14px body, dense rows, tabular numbers, 150 to 200 ms transitions with `cubic-bezier(.22,1,.36,1)`, respect reduced motion.
+- Ink header block. Pill buttons and chips, 16px cards, 6px inputs, 14px body, dense rows, tabular numbers, 150 to 200 ms transitions with `cubic-bezier(.22,1,.36,1)`, respect reduced motion.
 - Voice: short, confident, plain. "Built to rise." Empty states are friendly and use "up" words where natural ("All caught up").
 - Theme follows the device; the switch stores a cookie.
 

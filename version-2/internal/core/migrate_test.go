@@ -1,0 +1,77 @@
+package core_test
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"updesk/internal/core"
+	"updesk/internal/core/coretest"
+)
+
+// A database made by the first release, with data in it, opens with this code
+// and keeps every row.
+func TestUpgradeKeepsData(t *testing.T) {
+	dir := t.TempDir()
+	first, err := os.ReadFile("migrations/0001_init.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", filepath.Join(dir, "updesk.db")+"?_pragma=foreign_keys(ON)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const at = "'2026-01-05T04:30:00Z'"
+	for _, q := range []string{
+		string(first),
+		`PRAGMA user_version = 1`,
+		`INSERT INTO users (id, email, name, role, active, created_at) VALUES
+			(1, 'admin@example.com', 'Asha Admin', 'admin', 1, ` + at + `), (2, 'mira@example.com', 'Mira Member', 'member', 0, ` + at + `)`,
+		`INSERT INTO projects (id, name, slug, created_at) VALUES (1, 'Web Site', 'web-site', ` + at + `)`,
+		`INSERT INTO tasks (id, project_id, title, body, status, priority, due_date, created_by, updated_by, created_at, updated_at)
+			VALUES (7, 1, 'Order the banners', 'for the stall', 'doing', 2, '2026-01-09', 2, 2, ` + at + `, ` + at + `)`,
+		`INSERT INTO task_assignees (task_id, user_id) VALUES (7, 2)`,
+		`INSERT INTO time_entries (user_id, task_id, day, minutes, created_at) VALUES (2, 7, '2026-01-05', 90, ` + at + `)`,
+		`INSERT INTO timesheets (user_id, week_start, status, submitted_at) VALUES (2, '2026-01-05', 'submitted', ` + at + `)`,
+		`INSERT INTO leave_requests (user_id, kind, start_date, end_date, reason, created_at)
+			VALUES (2, 'sick', '2026-02-02', '2026-02-03', 'flu', ` + at + `)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := core.Config{BaseURL: coretest.BaseURL, DataDir: dir, Port: "0"}
+	for range 2 { // the second start finds nothing left to do
+		app, err := core.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for query, want := range map[string]string{
+			`PRAGMA user_version`:                           "2",
+			`PRAGMA integrity_check`:                        "ok",
+			`SELECT count(*) FROM pragma_foreign_key_check`: "0",
+			`SELECT group_concat(name || ' ' || role || ' ' || active || ' ' || is_manager, ', ' ORDER BY id) FROM users`:                     "Asha Admin admin 1 0, Mira Member member 0 0",
+			`SELECT title || ' ' || body || ' ' || status || ' ' || priority || ' ' || due_date || ' ' || project_id FROM tasks WHERE id = 7`: "Order the banners for the stall doing 2 2026-01-09 1",
+			`SELECT user_id FROM task_assignees WHERE task_id = 7`:                                                                            "2",
+			`SELECT sum(minutes) FROM time_entries`:                                                                                           "90",
+			`SELECT status FROM timesheets`:                                                                                                   "submitted",
+			`SELECT kind || ' ' || reason || ' ' || status FROM leave_requests`:                                                               "sick flu pending",
+			`SELECT count(*) FROM tasks_fts WHERE tasks_fts MATCH 'banners'`:                                                                  "1",
+			`SELECT count(*) FROM day_plan`:                                                                                                   "0",
+		} {
+			var got string
+			if err := app.RDB.QueryRow(query).Scan(&got); err != nil || got != want {
+				t.Errorf("%s = %q %v, want %q", query, got, err, want)
+			}
+		}
+		if _, err := app.DB.Exec(`UPDATE users SET is_manager = 2`); err == nil {
+			t.Error("is_manager accepted 2")
+		}
+		app.Close()
+	}
+}

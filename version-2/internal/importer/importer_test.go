@@ -446,6 +446,7 @@ func TestSeedDemo(t *testing.T) {
 		`SELECT count(*) FROM users WHERE email LIKE 'demo%@example.com'`:                               10,
 		`SELECT count(*) FROM tasks c JOIN tasks p ON p.id = c.parent_id WHERE p.parent_id IS NOT NULL`: 0,
 		`SELECT count(*) FROM oauth_tokens WHERE kind = 'access'`:                                       10,
+		`SELECT count(*) FROM users WHERE is_manager = 1 AND role = 'member'`:                           1,
 	} {
 		if got := count(t, env, query); got != want {
 			t.Errorf("%s = %d, want %d", query, got, want)

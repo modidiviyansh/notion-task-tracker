@@ -144,6 +144,7 @@ type taskForm struct {
 	Priority                 int
 	ProjectID, ParentID      int64
 	Assignees                []int64
+	Today                    bool // came from "add a task for today"
 }
 
 type option struct {
@@ -251,7 +252,7 @@ func (f *feature) create(w http.ResponseWriter, r *http.Request, u *core.User) {
 	form := taskForm{
 		Title: p.Get("title"), Body: p.Get("body"), Status: p.Get("status"), Due: p.Get("due"),
 		Priority: priorityOf(p.Get("priority")), ProjectID: number(p.Get("project")),
-		ParentID: number(p.Get("parent")), Assignees: postedIDs(p["assignee"]),
+		ParentID: number(p.Get("parent")), Assignees: postedIDs(p["assignee"]), Today: p.Get("today") != "",
 	}
 	id, err := f.store.Create(r.Context(), u, store.NewTask{
 		Title: form.Title, Body: form.Body, Status: form.Status, Priority: form.Priority, DueDate: form.Due,
@@ -264,6 +265,9 @@ func (f *feature) create(w http.ResponseWriter, r *http.Request, u *core.User) {
 		return
 	case err != nil:
 		f.fail(w, r, u, err)
+		return
+	}
+	if form.Today && !f.pickForToday(w, r, u, id) {
 		return
 	}
 	f.app.Flash(w, "ok", core.Key(id)+" added.")
@@ -286,15 +290,17 @@ func (f *feature) addLine(w http.ResponseWriter, r *http.Request, u *core.User, 
 		f.fail(w, r, u, err)
 		return
 	}
+	form := d.form(u, parent)
+	form.Today = r.PostFormValue("today") != ""
 	if problems := d.problems(); len(problems) > 0 {
-		f.renderNew(w, r, u, d.form(u, parent), problems)
+		f.renderNew(w, r, u, form, problems)
 		return
 	}
 	id, err = f.store.Create(r.Context(), u, d.newTask(parent))
 	var in store.InputError
 	switch {
 	case errors.As(err, &in):
-		f.renderNew(w, r, u, d.form(u, parent), []string{string(in)})
+		f.renderNew(w, r, u, form, []string{string(in)})
 	case err != nil:
 		f.fail(w, r, u, err)
 	default:
@@ -303,10 +309,21 @@ func (f *feature) addLine(w http.ResponseWriter, r *http.Request, u *core.User, 
 	return
 }
 
-// quick is UpAdd: it saves the line and returns to the page it was typed on.
+// pickForToday puts a task just added on u's day. When it cannot, it answers the
+// request with the error and reports false.
+func (f *feature) pickForToday(w http.ResponseWriter, r *http.Request, u *core.User, id int64) bool {
+	if err := f.store.SetToday(r.Context(), u, id, true); err != nil {
+		f.fail(w, r, u, err)
+		return false
+	}
+	return true
+}
+
+// quick is UpAdd and My day's "add a task for today" (today=1): it saves the line
+// and returns to the page it was typed on.
 func (f *feature) quick(w http.ResponseWriter, r *http.Request, u *core.User) {
 	id, d, ok := f.addLine(w, r, u, r.PostFormValue("text"), 0)
-	if !ok {
+	if !ok || r.PostFormValue("today") != "" && !f.pickForToday(w, r, u, id) {
 		return
 	}
 	message := "Added " + core.Key(id)

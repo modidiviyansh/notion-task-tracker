@@ -85,7 +85,16 @@
 
 {{define "brand"}}<a class="brand" href="/"><span class="logo-tile"><img src="{{asset "core/logo.svg"}}" alt="" width="22" height="26"></span><span>UpDesk</span></a>{{end}}
 
-{{define "flash"}}{{with .Flash}}<p class="flash flash-{{.Kind}}" role="{{if eq .Kind "error"}}alert{{else}}status{{end}}">{{.Message}}</p>{{end}}{{end}}
+{{define "flash"}}{{with .Flash}}{{if .Undo}}<div data-undo class="flash flash-{{.Kind}}" role="status">{{.Message}}{{with .Undo}}
+  <form method="post" action="/tasks/{{.Task}}/set" data-quick>
+    <input type="hidden" name="field" value="{{.Field}}">
+    <input type="hidden" name="value" value="{{.Value}}">
+    <input type="hidden" name="from" value="{{.From}}">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <input type="hidden" name="anyway" value="1">
+    <button class="btn btn-sm">Undo</button>
+  </form>{{end}}
+</div>{{else}}<p class="flash flash-{{.Kind}}" role="{{if eq .Kind "error"}}alert{{else}}status{{end}}">{{.Message}}</p>{{end}}{{end}}{{end}}
 
 {{define "theme"}}<form class="theme" method="post" action="/theme" aria-label="Theme">
   <input type="hidden" name="next" value="{{.URL}}">

@@ -97,7 +97,7 @@ func (v *Views) Render(w http.ResponseWriter, r *http.Request, u *User, name str
 	}
 	d := ViewData{
 		Title: p.Title, Nav: p.Nav, User: u, Data: p.Data, Bare: p.Bare,
-		Theme: theme(r), Path: r.URL.Path, URL: r.URL.RequestURI(), Flash: readFlash(r),
+		Theme: theme(r), Path: r.URL.Path, URL: r.URL.RequestURI(), Flash: v.app.readFlash(r),
 	}
 	if r.URL.Path == "/tasks" {
 		d.Search = r.URL.Query().Get("q")
@@ -109,7 +109,7 @@ func (v *Views) Render(w http.ResponseWriter, r *http.Request, u *User, name str
 		return
 	}
 	if d.Flash != nil {
-		http.SetCookie(w, v.app.cookie(flashCookie, "", "/", -1))
+		http.SetCookie(w, v.app.cookie(v.app.FlashCookieName(), "", "/", -1))
 	}
 	writeHTML(w, p.Status, buf.Bytes())
 }
@@ -138,22 +138,52 @@ func writeHTML(w http.ResponseWriter, status int, body []byte) {
 }
 
 // Flash is a one-time message shown on the next page.
-type Flash struct{ Kind, Message string } // Kind: "ok" or "error"
+type Flash struct {
+	Kind, Message string // Kind: "ok" or "error"
+	Undo          *Undo  // set when the change can be taken back
+}
 
-const flashCookie = "updesk_flash"
+// Undo puts one field of a task back, through POST /tasks/{id}/set. From is what
+// the change made it: if it is something else by then, nothing is undone.
+type Undo struct {
+	Task                     int64
+	Field, Value, From, Next string
+}
+
+// FlashCookieName is "__Host-" prefixed outside dev mode, like the session's, as
+// the message can carry an Undo button.
+func (a *App) FlashCookieName() string {
+	if a.Config.Dev {
+		return "updesk_flash"
+	}
+	return "__Host-updesk_flash"
+}
 
 // Flash queues a message for the next page this browser renders: set it, then
 // redirect with 303.
-func (a *App) Flash(w http.ResponseWriter, kind, message string) {
+func (a *App) Flash(w http.ResponseWriter, kind, message string) { a.flash(w, kind, message) }
+
+// FlashUndo is Flash "ok" with an Undo button.
+func (a *App) FlashUndo(w http.ResponseWriter, message string, u Undo) {
+	if len(u.Next) > 1000 {
+		u.Next = "" // too long for a cookie: Undo then lands on the task
+	}
+	a.flash(w, "ok\t"+url.Values{"task": {strconv.FormatInt(u.Task, 10)}, "field": {u.Field},
+		"value": {u.Value}, "from": {u.From}, "next": {u.Next}}.Encode(), message)
+}
+
+// flash stores the head (the kind, then a tab and the undo, if any), a new line
+// and the message.
+func (a *App) flash(w http.ResponseWriter, head, message string) {
 	if len(message) > 500 {
 		message = strings.ToValidUTF8(message[:500], "")
 	}
-	value := base64.RawURLEncoding.EncodeToString([]byte(kind + "\n" + message))
-	http.SetCookie(w, a.cookie(flashCookie, value, "/", time.Minute))
+	value := base64.RawURLEncoding.EncodeToString([]byte(head + "\n" + message))
+	http.SetCookie(w, a.cookie(a.FlashCookieName(), value, "/", time.Minute))
 }
 
-func readFlash(r *http.Request) *Flash {
-	c, err := r.Cookie(flashCookie)
+func (a *App) readFlash(r *http.Request) *Flash {
+	c, err := r.Cookie(a.FlashCookieName())
 	if err != nil {
 		return nil
 	}
@@ -161,14 +191,21 @@ func readFlash(r *http.Request) *Flash {
 	if err != nil {
 		return nil
 	}
-	kind, msg, ok := strings.Cut(string(raw), "\n")
+	head, msg, ok := strings.Cut(string(raw), "\n")
 	if !ok || msg == "" {
 		return nil
 	}
+	kind, undo, _ := strings.Cut(head, "\t")
 	if kind != "error" {
 		kind = "ok"
 	}
-	return &Flash{kind, msg}
+	f := &Flash{Kind: kind, Message: msg}
+	if q, err := url.ParseQuery(undo); err == nil {
+		if task, err := strconv.ParseInt(q.Get("task"), 10, 64); err == nil && task > 0 {
+			f.Undo = &Undo{Task: task, Field: q.Get("field"), Value: q.Get("value"), From: q.Get("from"), Next: q.Get("next")}
+		}
+	}
+	return f
 }
 
 type errorData struct {

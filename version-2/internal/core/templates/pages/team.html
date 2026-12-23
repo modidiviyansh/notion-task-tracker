@@ -14,7 +14,7 @@
     <label class="field">Name <input type="text" name="name" value="{{.Data.Add.Name}}" required maxlength="80" autocomplete="off"></label>
     <label class="field">Email <input type="email" name="email" value="{{.Data.Add.Email}}" required maxlength="254" autocomplete="off" placeholder="name@example.com"></label>
     <label class="field">Role
-      <select name="role"><option value="member">Member</option><option value="admin"{{if eq .Data.Add.Role "admin"}} selected{{end}}>Admin</option></select>
+      <select name="role"><option value="member">Member</option><option value="manager"{{if eq .Data.Add.RoleChoice "manager"}} selected{{end}}>Team manager</option><option value="admin"{{if eq .Data.Add.RoleChoice "admin"}} selected{{end}}>Admin</option></select>
     </label>
     <button class="btn btn-primary">Add</button>
   </form>
@@ -28,7 +28,7 @@
     {{range .Data.People}}<tr{{if not .Active}} class="muted"{{end}}>
       <td><span class="person">{{template "avatar" .Name}} {{.Name}}</span></td>
       <td>{{.Email}}</td>
-      <td>{{if .IsAdmin}}<span class="pill pill-info">Admin</span>{{else}}<span class="pill">Member</span>{{end}}</td>
+      <td>{{if eq .RoleChoice "admin"}}<span class="pill pill-info">Admin</span>{{else if eq .RoleChoice "manager"}}<span class="pill pill-info">Team manager</span>{{else}}<span class="pill">Member</span>{{end}}</td>
       <td>{{if .Active}}<span class="pill pill-ok">Active</span>{{else}}<span class="pill">Deactivated</span>{{end}}</td>
       <td class="right"><a class="btn btn-sm" href="/team/people/{{.ID}}">Edit</a></td>
     </tr>{{end}}

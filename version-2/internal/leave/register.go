@@ -1,6 +1,7 @@
-// Package leave: UpLeave. A person asks for days off and an admin approves or
-// rejects. A request's kind and reason are for its owner and admins; everyone
-// else learns only the name and dates of approved leave.
+// Package leave: UpLeave. A person asks for days off and an admin or a team
+// manager approves or rejects (core.Decides says whose). A request's kind and
+// reason are for its owner and whoever may decide it; everyone else learns only
+// the name and dates of approved leave.
 package leave
 
 import (
@@ -51,9 +52,9 @@ func Register(app *core.App) {
 	app.Page("POST /leave", h.request)
 	app.Page("POST /leave/{id}/cancel", h.cancel)
 
-	app.AdminPage("GET /leave/approvals", h.queue)
-	app.AdminPage("POST /leave/{id}/approve", h.approve)
-	app.AdminPage("POST /leave/{id}/reject", h.reject)
+	app.LeadPage("GET /leave/approvals", h.queue)
+	app.LeadPage("POST /leave/{id}/approve", h.approve)
+	app.LeadPage("POST /leave/{id}/reject", h.reject)
 }
 
 // refusal is a message for the person who asked, not a fault.
@@ -83,13 +84,13 @@ func (h *handler) done(w http.ResponseWriter, r *http.Request, u *core.User, bac
 
 type leave struct {
 	ID         int64
-	Name       string // only in the admin queue
+	Name       string // only in the approval queue
 	Kind       string
 	Start, End string
 	Half       bool
 	Reason     string
 	Status     string
-	Note       string // the admin's
+	Note       string // the decider's
 	CreatedAt  string
 }
 
@@ -105,7 +106,7 @@ type pageData struct {
 	Pager   core.Pager
 	Away    []away
 	Today   string
-	Waiting int       // requests for an admin to decide
+	Waiting int       // requests for this lead to decide
 	Form    typedForm // what was typed, when the request was refused
 	Error   string
 }
@@ -138,9 +139,10 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, u *core.User, d
 		h.app.ServerError(w, r, err)
 		return
 	}
-	if u.IsAdmin() {
-		if err := h.app.RDB.QueryRowContext(ctx, `SELECT count(*) FROM leave_requests WHERE status = 'pending'`).
-			Scan(&d.Waiting); err != nil {
+	if u.IsLead() {
+		may, args := core.Decides(u, "p")
+		if err := h.app.RDB.QueryRowContext(ctx, `SELECT count(*) FROM leave_requests l JOIN users p ON p.id = l.user_id
+			WHERE l.status = 'pending' AND `+may, args...).Scan(&d.Waiting); err != nil {
 			h.app.ServerError(w, r, err)
 			return
 		}
@@ -269,7 +271,7 @@ func (h *handler) request(w http.ResponseWriter, r *http.Request, u *core.User) 
 		}}, http.StatusBadRequest)
 		return
 	}
-	h.done(w, r, u, "/leave", "Request sent. An admin will decide.", err)
+	h.done(w, r, u, "/leave", "Request sent. It is waiting for approval.", err)
 }
 
 func pathID(r *http.Request) int64 {
@@ -306,11 +308,12 @@ type queueData struct {
 }
 
 func (h *handler) queue(w http.ResponseWriter, r *http.Request, u *core.User) {
+	may, args := core.Decides(u, "p")
 	list, err := h.leaves(r.Context(), `SELECT l.id, p.name, l.kind, l.start_date, l.end_date, l.half_day, l.reason,
 			l.status, l.decided_note, l.created_at
 		FROM leave_requests l JOIN users p ON p.id = l.user_id
-		WHERE l.status = 'pending' ORDER BY l.start_date, l.id LIMIT ? OFFSET ?`,
-		core.PageSize+1, (core.PageNumber(r)-1)*core.PageSize)
+		WHERE l.status = 'pending' AND `+may+` ORDER BY l.start_date, l.id LIMIT ? OFFSET ?`,
+		append(args, core.PageSize+1, (core.PageNumber(r)-1)*core.PageSize)...)
 	if err != nil {
 		h.app.ServerError(w, r, err)
 		return
@@ -319,7 +322,8 @@ func (h *handler) queue(w http.ResponseWriter, r *http.Request, u *core.User) {
 	h.views.Render(w, r, u, "queue.html", core.Page{Title: "Leave to approve", Nav: "leave", Data: d})
 }
 
-// decide settles a pending request.
+// decide settles a pending request. A request this lead may not decide is "not
+// found". The form's "next", a local path, says where to go back to.
 func (h *handler) decide(w http.ResponseWriter, r *http.Request, u *core.User, status, ok string) {
 	ctx := r.Context()
 	id := pathID(r)
@@ -327,7 +331,9 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, u *core.User, s
 	if err == nil {
 		err = h.app.Tx(ctx, func(tx *sql.Tx) error {
 			var old string
-			err := tx.QueryRowContext(ctx, `SELECT status FROM leave_requests WHERE id = ?`, id).Scan(&old)
+			may, args := core.Decides(u, "p")
+			err := tx.QueryRowContext(ctx, `SELECT l.status FROM leave_requests l JOIN users p ON p.id = l.user_id
+				WHERE l.id = ? AND `+may, append([]any{id}, args...)...).Scan(&old)
 			if errors.Is(err, sql.ErrNoRows) {
 				return errNotFound
 			}
@@ -342,7 +348,11 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, u *core.User, s
 			return err
 		})
 	}
-	h.done(w, r, u, "/leave/approvals", ok, err)
+	back := "/leave/approvals"
+	if next := r.PostFormValue("next"); next != "" {
+		back = core.SafeNext(next)
+	}
+	h.done(w, r, u, back, ok, err)
 }
 
 func (h *handler) approve(w http.ResponseWriter, r *http.Request, u *core.User) {

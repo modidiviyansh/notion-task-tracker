@@ -49,6 +49,13 @@ type Patch struct {
 	ProjectID *int64   // 0 clears
 	ParentID  *int64   // 0 makes it a top-level task
 	Assignees *[]int64 // the whole new set
+	// Owner replaces the one assignee (0 for nobody) and takes the place of
+	// Assignees. A task with several is refused, so that none are lost.
+	Owner *int64
+	// IfStill is for Undo: nothing changes unless its Status, Priority, DueDate
+	// and Owner, where set, are still what the task has. An Undo of a reopen
+	// also gets the old completion time back.
+	IfStill *Patch
 }
 
 func checkTitle(s string) (string, error) {
@@ -254,26 +261,45 @@ func (s *Store) SetStatus(ctx context.Context, u *core.User, id int64, status st
 	return s.Update(ctx, u, id, Patch{Status: &status})
 }
 
+// ErrChanged refuses an Undo of something that has been changed since.
+const ErrChanged = InputError("Someone changed this since, so it was not undone.")
+
 // Update applies a patch to a task u can see. Finishing it records when;
-// reopening it forgets that; archiving keeps it.
+// reopening it forgets that, except for Undo; archiving keeps it.
 func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) error {
 	if !writer(u) {
 		return ErrForbidden
 	}
 	return s.app.Tx(ctx, func(tx *sql.Tx) error {
 		vis, args := Visible(u, "t")
-		var title, body, status, due, completed string
+		var title, body, status, due, completed, reopened string
 		var priority int
 		var project, parent int64
 		err := tx.QueryRowContext(ctx, `SELECT t.title, t.body, t.status, t.priority, COALESCE(t.due_date,''),
-				COALESCE(t.completed_at,''), COALESCE(t.project_id,0), COALESCE(t.parent_id,0)
+				COALESCE(t.completed_at,''), COALESCE(t.project_id,0), COALESCE(t.parent_id,0), COALESCE(t.reopened_from,'')
 			FROM tasks t WHERE t.id = ? AND `+vis, append([]any{id}, args...)...).
-			Scan(&title, &body, &status, &priority, &due, &completed, &project, &parent)
+			Scan(&title, &body, &status, &priority, &due, &completed, &project, &parent, &reopened)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
+		}
+		if was := p.IfStill; was != nil {
+			if was.Status != nil && *was.Status != status || was.Priority != nil && *was.Priority != priority ||
+				was.DueDate != nil && *was.DueDate != due {
+				return ErrChanged
+			}
+			if was.Owner != nil {
+				var still bool
+				if err := tx.QueryRowContext(ctx, `SELECT count(*) = ? AND COALESCE(max(user_id),0) = ?
+					FROM task_assignees WHERE task_id = ?`, min(*was.Owner, 1), *was.Owner, id).Scan(&still); err != nil {
+					return err
+				}
+				if !still {
+					return ErrChanged
+				}
+			}
 		}
 
 		var sets []string
@@ -304,12 +330,17 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 				return err
 			}
 			set("status", *p.Status)
+			cleared := ""
 			switch {
-			case *p.Status == "done" && completed == "":
-				set("completed_at", core.Stamp(s.app.Now()))
 			case *p.Status != "done" && *p.Status != "archived":
 				set("completed_at", nil)
+				cleared = completed
+			case p.IfStill != nil && reopened != "":
+				set("completed_at", reopened)
+			case *p.Status == "done" && completed == "":
+				set("completed_at", core.Stamp(s.app.Now()))
 			}
+			set("reopened_from", null(cleared))
 		}
 		if p.Priority != nil && *p.Priority != priority {
 			if err := checkPriority(*p.Priority); err != nil {
@@ -337,13 +368,22 @@ func (s *Store) Update(ctx context.Context, u *core.User, id int64, p Patch) err
 		}
 
 		reassigned := false
-		if p.Assignees != nil {
+		if p.Assignees != nil || p.Owner != nil {
 			current, err := collect(ctx, tx, scanID,
 				`SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id`, id)
 			if err != nil {
 				return err
 			}
-			if people := tidy(*p.Assignees); !slices.Equal(people, current) {
+			var people []int64
+			switch {
+			case p.Owner == nil:
+				people = tidy(*p.Assignees)
+			case len(current) > 1:
+				return InputError("This task has several owners. Change them on its own page.")
+			case *p.Owner != 0:
+				people = []int64{*p.Owner}
+			}
+			if !slices.Equal(people, current) {
 				if _, err := tx.ExecContext(ctx, `DELETE FROM task_assignees WHERE task_id = ?`, id); err != nil {
 					return err
 				}

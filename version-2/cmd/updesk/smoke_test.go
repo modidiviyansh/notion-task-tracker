@@ -475,15 +475,31 @@ func TestTheWholeProduct(t *testing.T) {
 	if p := mira.signIn("mira@example.com", "/tasks/"+gate); p.path != "/tasks/"+gate || !strings.Contains(p.body, "Paint the main gate") {
 		t.Fatalf("after sign-in: %s", p.path)
 	}
+	// A member's home page has "add a task for today": the task is also picked.
 	mira.did("/", "/tasks/quick", v("text", "Order chairs friday"))
 	chairs := w.taskID("Order chairs")
+	if w.count(`SELECT count(*) FROM day_plan WHERE user_id = ? AND task_id = ?`, miraID, chairs) != 1 {
+		t.Errorf("the task added for today is not picked")
+	}
+	// A mistyped name brings back the full form, which keeps the pick.
+	if p := mira.send("/", "/tasks/quick", v("text", "Count stools @nobody")); p.status != http.StatusBadRequest ||
+		!strings.Contains(p.body, `name="today" value="1"`) {
+		t.Errorf("the full form lost the pick for today: %d", p.status)
+	}
+	stools := v("title", "Count stools", "status", "todo", "today", "1")
+	if p := mira.do(http.MethodPost, "/tasks", "application/x-www-form-urlencoded", strings.NewReader(stools.Encode())); p.status != http.StatusSeeOther {
+		t.Fatalf("the full form: status %d", p.status)
+	}
+	if w.count(`SELECT count(*) FROM day_plan WHERE user_id = ? AND task_id = ?`, miraID, w.taskID("Count stools")) != 1 {
+		t.Errorf("the full form did not pick the task")
+	}
 	mira.did("/tasks/"+gate, "/tasks/"+gate+"/comments", v("body", "Primer is on."))
 	// Status from the board's card menu comes back to the board.
 	if p := mira.did("/board", "/tasks/"+chairs+"/status", v("status", "review")); p.path != "/board" {
 		t.Errorf("board move went to %s", p.path)
 	}
 	// The one-click Done on UpNext.
-	mira.did("/", "/next/tasks/"+paint+"/done", v())
+	mira.did("/", "/tasks/"+paint+"/set", v())
 	if p := mira.open("/tasks/" + gate); !strings.Contains(p.body, "1 of 1 done") {
 		t.Errorf("subtask progress missing")
 	}

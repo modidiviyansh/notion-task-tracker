@@ -24,15 +24,35 @@ const (
 
 // User is the signed-in (or acting) person.
 type User struct {
-	ID     int64
-	Email  string
-	Name   string
-	Role   string
-	Active bool
+	ID        int64
+	Email     string
+	Name      string
+	Role      string
+	Active    bool
+	IsManager bool // a team manager; always false for an admin
 }
 
 // IsAdmin reports whether the person is an admin.
 func (u *User) IsAdmin() bool { return u != nil && u.Role == RoleAdmin }
+
+// IsLead reports whether the person leads the team: an admin or a team manager.
+// A lead sees every task.
+func (u *User) IsLead() bool { return u.IsAdmin() || u != nil && u.IsManager }
+
+// Decides returns an SQL condition, true for the rows of the users table, known
+// in the query as alias, whose hours and leave u may approve or send back:
+// everyone for an admin; for a team manager, members only, so never their own,
+// another manager's or an admin's. It reads who u is from the database, so a
+// write that checks it inside its transaction cannot race a change of role.
+// Like store.Visible it returns the arguments for its placeholders.
+func Decides(u *User, alias string) (string, []any) {
+	if u == nil {
+		return "0", nil
+	}
+	cond := `EXISTS (SELECT 1 FROM users vis_me WHERE vis_me.id = ? AND vis_me.active = 1 AND (vis_me.role = 'admin'
+		OR vis_me.is_manager = 1 AND A.role = 'member' AND A.is_manager = 0 AND A.id <> vis_me.id))`
+	return strings.ReplaceAll(cond, "A.", alias+"."), []any{u.ID}
+}
 
 // PageFunc handles a request from a signed-in person.
 type PageFunc func(w http.ResponseWriter, r *http.Request, u *User)
@@ -133,12 +153,16 @@ func (a *App) Close() error {
 // Page registers a route that needs sign-in. Form bodies are already parsed
 // (r.PostForm, r.MultipartForm) when h runs. Use a method in the pattern
 // ("GET /tasks/{id}").
-func (a *App) Page(pattern string, h PageFunc) { a.page(pattern, false, h) }
+func (a *App) Page(pattern string, h PageFunc) { a.page(pattern, nil, h) }
 
 // AdminPage is Page for admins only; members get "forbidden".
-func (a *App) AdminPage(pattern string, h PageFunc) { a.page(pattern, true, h) }
+func (a *App) AdminPage(pattern string, h PageFunc) { a.page(pattern, (*User).IsAdmin, h) }
 
-func (a *App) page(pattern string, adminOnly bool, h PageFunc) {
+// LeadPage is Page for admins and team managers only.
+func (a *App) LeadPage(pattern string, h PageFunc) { a.page(pattern, (*User).IsLead, h) }
+
+// page registers a route; allowed, when set, says who may use it.
+func (a *App) page(pattern string, allowed func(*User) bool, h PageFunc) {
 	a.Mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		u, err := a.session(r)
 		if err != nil {
@@ -149,7 +173,7 @@ func (a *App) page(pattern string, adminOnly bool, h PageFunc) {
 			a.signedOut(w, r)
 			return
 		}
-		if adminOnly && !u.IsAdmin() {
+		if allowed != nil && !allowed(u) {
 			a.Forbidden(w, r, u)
 			return
 		}

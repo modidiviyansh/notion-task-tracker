@@ -1,0 +1,86 @@
+{{define "day"}}
+{{$here := .Here}}
+<div class="next-grid">
+  <div class="next-main">
+    <form class="add-today" method="post" action="/tasks/quick">
+      <input type="hidden" name="today" value="1">
+      <input type="text" name="text" required maxlength="500" autocomplete="off" placeholder="Add a task for today" aria-label="Add a task for today">
+      <button class="btn btn-primary">Add</button>
+    </form>
+
+    <section class="card" aria-label="Your open tasks">
+      {{range .Day.Groups}}
+      <h2 class="group-name{{if eq .Name "Late"}} is-late{{end}}">{{.Name}} <span class="muted">{{.Count}}</span></h2>
+      <ul class="list">
+        {{range .Tasks}}<li class="list-row task-row">
+          <form method="post" action="/tasks/{{.ID}}/set" data-quick>
+            <input type="hidden" name="field" value="status">
+            <input type="hidden" name="value" value="done">
+            <input type="hidden" name="next" value="{{$here}}">
+            <button class="btn btn-sm done" aria-label="Mark {{taskkey .ID}} done">Done</button>
+          </form>
+          <div class="grow">
+            <a class="task-title" href="/tasks/{{.ID}}">{{.Title}}</a>
+            <p class="task-meta"><span class="key">{{taskkey .ID}}</span>{{if .ParentID}}<span class="muted">in {{taskkey .ParentID}} {{.ParentTitle}}</span>{{end}}{{if .Project}}<span class="muted">{{.Project}}</span>{{end}}{{if .When}}<span class="mono{{if .Overdue}} is-late{{else}} muted{{end}}">{{.When}}</span>{{end}}{{template "priority" .Priority}}{{if not .CanBeStarted}}{{template "status" .Status}}{{end}}</p>
+          </div>
+          <div class="row task-actions">
+            {{if .CanBeStarted}}<form method="post" action="/tasks/{{.ID}}/set" data-quick>
+              <input type="hidden" name="field" value="status">
+              <input type="hidden" name="next" value="{{$here}}">
+              <button class="btn btn-sm" name="value" value="doing" aria-label="Start {{taskkey .ID}}">Start</button>
+            </form>{{end}}
+            <form method="post" action="/tasks/{{.ID}}/set" data-quick>
+              <input type="hidden" name="field" value="today">
+              <input type="hidden" name="next" value="{{$here}}">
+              {{if .Picked}}<button class="btn btn-sm" name="value" value="0" aria-label="Unpick {{taskkey .ID}} for today">Unpick</button>
+              {{else}}<button class="btn btn-sm" name="value" value="1" aria-label="Pick {{taskkey .ID}} for today">Pick</button>{{end}}
+            </form>
+            <form class="row" method="post" action="/tasks/{{.ID}}/set" data-quick>
+              <input type="hidden" name="field" value="due">
+              <input type="hidden" name="next" value="{{$here}}">
+              <input type="date" name="value" value="{{.Due}}" aria-label="Due date of {{taskkey .ID}}">
+              <button class="btn btn-sm no-js">Save</button>
+            </form>
+          </div>
+        </li>{{end}}
+      </ul>
+      {{else}}
+      <div class="empty"><p class="big">{{if $.Lead}}Nothing open for <em>you.</em>{{else}}All caught <em>up.</em>{{end}}</p><p>Add a task above, or pick the next thing from <a href="/tasks?tab=focus">Focus</a>.</p></div>
+      {{end}}
+      {{template "pager" .Pager}}
+    </section>
+  </div>
+
+  <div class="next-side">
+    <section class="card" aria-labelledby="hours-title">
+      <div class="row between">
+        <p class="kicker" id="hours-title">This week</p>
+        {{if eq .Day.Submission "submitted"}}<span class="pill pill-warn">Submitted</span>{{else if eq .Day.Submission "approved"}}<span class="pill pill-ok">Approved</span>{{else if eq .Day.Submission "rejected"}}<span class="pill pill-bad">Sent back</span>{{end}}
+      </div>
+      <p class="hours-total">{{duration .Day.Minutes}}</p>
+      <ol class="week">
+        {{range .Day.Week}}<li{{if .Today}} class="is-today"{{end}} title="{{.Label}}: {{duration .Minutes}}">
+          <span class="week-track"><span class="week-fill" style="height:{{.Height}}%"></span></span>
+          <span class="week-day">{{.Label}}</span><span class="sr-only">{{duration .Minutes}}</span>
+        </li>{{end}}
+      </ol>
+      <p class="more"><a href="/hours">Log hours</a></p>
+    </section>
+
+    <section class="card" aria-labelledby="away-title">
+      <p class="kicker" id="away-title">Who is away</p>
+      {{if .Day.Away}}
+      <ul class="list">
+        {{range .Day.Away}}<li class="list-row">
+          {{template "avatar" .Name}}
+          <span class="grow truncate away-name">{{.Name}}</span>
+          {{if .Today}}<span class="pill pill-warn">Away today</span>{{end}}
+          <span class="mono muted">{{if eq .Start .End}}{{date .Start}}{{else}}{{date .Start}} to {{date .End}}{{end}}{{if .Half}}, half day{{end}}</span>
+        </li>{{end}}
+      </ul>
+      {{else}}<p class="muted">Everyone's in this week.</p>{{end}}
+      <p class="more"><a href="/leave">UpLeave</a></p>
+    </section>
+  </div>
+</div>
+{{end}}

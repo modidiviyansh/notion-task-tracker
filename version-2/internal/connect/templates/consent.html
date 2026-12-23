@@ -8,7 +8,7 @@
     <li>see open tasks (title, project, status), project names and team names</li>
     <li>add tasks and subtasks in your name</li>
   </ul>
-  {{if .User.IsAdmin}}<p><strong>You are an admin, so that covers every open task in UpDesk.</strong></p>{{end}}
+  {{if .User.IsLead}}<p><strong>You are {{if .User.IsAdmin}}an admin{{else}}a team manager{{end}}, so that covers every open task in UpDesk.</strong></p>{{end}}
   <p class="muted">It cannot edit or delete anything. You can disconnect it at any time in UpConnect.</p>
   <p class="hint">You will be sent back to <span class="mono">{{.Data.Host}}</span>.
     {{if .Data.Local}}That is a program on this computer.{{end}}

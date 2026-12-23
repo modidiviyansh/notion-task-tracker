@@ -5,57 +5,41 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"updesk/internal/core"
-	"updesk/internal/store"
 )
 
 const (
-	nextTasks   = 8 // rows of "urgent and due" on UpNext
 	nextNotices = 3
-	awayDays    = 7      // how far ahead "who is away" looks
+	awayDays    = 7      // how far ahead "who is away" and "this week" look
 	fullDay     = 8 * 60 // the height of the week's bars, unless a day is longer
+
+	isOpen = `t.status IN ('backlog','todo','doing','review')`
 )
 
-type dueTask struct {
-	ID       int64
-	Title    string
-	Project  string
-	Priority int
-	When     string // "3 days overdue", "Due today", "Due 5 Jan" or ""
-	Overdue  bool
-}
-
-type weekDay struct {
-	Label   string
-	Minutes int
-	Height  int // percent of the tallest bar
-	Today   bool
-}
-
 type away struct {
+	UserID           int64
 	Name, Start, End string
 	Half, Today      bool
 }
 
+// nextData is UpNext: Team today for a lead, My day for everyone.
 type nextData struct {
 	Date, Greeting, FirstName string
 
-	Tasks     []dueTask
-	TaskCount int // all urgent and due tasks, shown or not
+	Lead bool   // may switch to Team today
+	Team bool   // Team today is shown, not My day
+	Here string // where the forms on this page come back to
 
 	Notices     []notice
 	MoreNotices bool
+	Links       []link
 
-	Week       []weekDay
-	Minutes    int
-	Submission string // this week's timesheet: "", submitted, approved or rejected
-
-	Away  []away
-	Links []link
+	Desk  teamData // Team today
+	Day   dayData  // My day
+	Pager core.Pager
 }
 
 // greeting goes by the clock in India.
@@ -76,88 +60,61 @@ func monday(t time.Time) time.Time {
 	return t.AddDate(0, 0, -(int(t.Weekday())+6)%7)
 }
 
+// next shows a lead the team, unless they ask for their own day. Anyone else
+// gets their own day whatever they ask for.
 func (h *handler) next(w http.ResponseWriter, r *http.Request, u *core.User) {
-	d, err := h.nextData(r.Context(), u)
+	team := u.IsLead() && r.URL.Query().Get("view") != "mine"
+	page := core.PageNumber(r)
+	d, more, err := h.nextData(r.Context(), u, team, page)
 	if err != nil {
 		h.app.ServerError(w, r, err)
 		return
 	}
+	// Ticking off the last task of a page leaves nothing on it.
+	if page > 1 && len(d.Desk.People) == 0 && len(d.Day.Groups) == 0 {
+		first := "/"
+		if u.IsLead() && !team {
+			first = "/?view=mine"
+		}
+		http.Redirect(w, r, first, http.StatusSeeOther)
+		return
+	}
+	d.Here = r.URL.RequestURI()
+	d.Pager = core.NewPager(r, more)
 	h.views.Render(w, r, u, "next.html", core.Page{Title: "UpNext", Nav: "next", Data: d})
 }
 
-func (h *handler) nextData(ctx context.Context, u *core.User) (nextData, error) {
+// nextData reads one page of UpNext; more says whether there is another.
+func (h *handler) nextData(ctx context.Context, u *core.User, team bool, page int) (d nextData, more bool, err error) {
 	now := h.app.Now().In(h.app.IST)
-	d := nextData{
+	d = nextData{
 		Date:     now.Format("Monday, 2 January"),
 		Greeting: greeting(now.Hour()),
+		Lead:     u.IsLead(),
+		Team:     team,
 	}
 	if words := strings.Fields(u.Name); len(words) > 0 {
 		d.FirstName = words[0]
 	}
-	var err error
-	if d.Tasks, d.TaskCount, err = h.dueTasks(ctx, u); err != nil {
-		return d, err
-	}
 	if d.Notices, err = h.noticeList(ctx, false, nextNotices+1, 0); err != nil {
-		return d, err
+		return d, false, err
 	}
 	if len(d.Notices) > nextNotices {
 		d.Notices, d.MoreNotices = d.Notices[:nextNotices], true
 	}
-	if err = h.week(ctx, u, now, &d); err != nil {
-		return d, err
+	if d.Links, err = h.linkList(ctx); err != nil {
+		return d, false, err
 	}
-	if d.Away, err = h.away(ctx, now); err != nil {
-		return d, err
+	if team {
+		d.Desk, more, err = h.teamToday(ctx, u, now, page)
+	} else {
+		d.Day, more, err = h.myDay(ctx, u, now, page)
 	}
-	d.Links, err = h.linkList(ctx)
-	return d, err
-}
-
-// dueTasks are the open tasks assigned to u that are urgent, due today or
-// overdue. "Mine" means assigned, for admins too.
-func (h *handler) dueTasks(ctx context.Context, u *core.User) ([]dueTask, int, error) {
-	today := h.app.Today()
-	vis, visArgs := store.Visible(u, "t")
-	args := append([]any{u.ID}, visArgs...)
-	rows, err := h.app.RDB.QueryContext(ctx, `SELECT t.id, t.title, t.priority, COALESCE(t.due_date,''), t.status,
-			COALESCE(p.name,''), count(*) OVER ()
-		FROM task_assignees m
-		JOIN tasks t ON t.id = m.task_id
-		LEFT JOIN projects p ON p.id = t.project_id
-		WHERE m.user_id = ? AND `+vis+` AND t.status IN ('backlog','todo','doing','review')
-			AND (t.priority = 1 OR t.due_date <= ?)
-		ORDER BY t.priority = 0, t.priority, t.due_date IS NULL, t.due_date, t.id
-		LIMIT ?`, append(args, today, nextTasks)...)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	var out []dueTask
-	total := 0
-	now := h.app.Now()
-	for rows.Next() {
-		var t dueTask
-		var due, status string
-		if err := rows.Scan(&t.ID, &t.Title, &t.Priority, &due, &status, &t.Project, &total); err != nil {
-			return nil, 0, err
-		}
-		label, overdue, _ := store.DeliveryOf(status, due, "", today)
-		switch {
-		case overdue:
-			t.When, t.Overdue = label, true
-		case due == today:
-			t.When = "Due today"
-		case due != "":
-			t.When = "Due " + core.FormatDate(due, now)
-		}
-		out = append(out, t)
-	}
-	return out, total, rows.Err()
+	return d, more, err
 }
 
 // week fills in u's own hours for the current week, Monday to Sunday.
-func (h *handler) week(ctx context.Context, u *core.User, now time.Time, d *nextData) error {
+func (h *handler) week(ctx context.Context, u *core.User, now time.Time, d *dayData) error {
 	start := monday(now)
 	minutes := map[string]int{}
 	rows, err := h.app.RDB.QueryContext(ctx, `SELECT day, sum(minutes) FROM time_entries
@@ -202,7 +159,7 @@ func (h *handler) week(ctx context.Context, u *core.User, now time.Time, d *next
 // reads names and dates only: never the kind or the reason.
 func (h *handler) away(ctx context.Context, now time.Time) ([]away, error) {
 	today := core.Day(now)
-	rows, err := h.app.RDB.QueryContext(ctx, `SELECT p.name, l.start_date, l.end_date, l.half_day
+	rows, err := h.app.RDB.QueryContext(ctx, `SELECT p.id, p.name, l.start_date, l.end_date, l.half_day
 		FROM leave_requests l JOIN users p ON p.id = l.user_id
 		WHERE l.status = 'approved' AND p.active = 1 AND l.end_date >= ? AND l.start_date <= ?
 		ORDER BY l.start_date, p.name COLLATE NOCASE, l.id LIMIT 50`,
@@ -214,32 +171,11 @@ func (h *handler) away(ctx context.Context, now time.Time) ([]away, error) {
 	var out []away
 	for rows.Next() {
 		var a away
-		if err := rows.Scan(&a.Name, &a.Start, &a.End, &a.Half); err != nil {
+		if err := rows.Scan(&a.UserID, &a.Name, &a.Start, &a.End, &a.Half); err != nil {
 			return nil, err
 		}
 		a.Today = a.Start <= today
 		out = append(out, a)
 	}
 	return out, rows.Err()
-}
-
-// done is the one-click Done on UpNext. The store decides whether u may.
-func (h *handler) done(w http.ResponseWriter, r *http.Request, u *core.User) {
-	id, ok := pathID(r)
-	if !ok {
-		h.app.NotFound(w, r, u)
-		return
-	}
-	err := h.store.SetStatus(r.Context(), u, id, "done")
-	var bad store.InputError
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		h.app.NotFound(w, r, u)
-	case errors.As(err, &bad):
-		h.redirect(w, r, "/", "error", string(bad))
-	case err != nil:
-		h.app.ServerError(w, r, err)
-	default:
-		h.redirect(w, r, "/", "ok", "UP-"+strconv.FormatInt(id, 10)+" is done. Nice one.")
-	}
 }

@@ -17,7 +17,7 @@
 </section>
 {{end}}
 {{range .Notices}}
-<article class="card notice{{if .Pinned}} is-pinned{{end}}{{if .Expired}} is-expired{{end}}">
+<article id="notice-{{.ID}}" class="card notice{{if .Pinned}} is-pinned{{end}}{{if .Expired}} is-expired{{end}}">
   <p class="kicker">{{if .Pinned}}Pinned · {{end}}{{date .CreatedAt}} · {{.Author}}</p>
   <h2>{{.Title}}</h2>
   {{if .Body}}<div class="prose">{{markdown .Body}}</div>{{end}}

@@ -11,6 +11,28 @@ import (
 	"unicode"
 )
 
+// roleManager is the third choice of role in UpTeam. It is stored as a member
+// with is_manager set.
+const roleManager = "manager"
+
+// RoleChoice is the person's role as UpTeam names it: "admin", "manager" or
+// "member".
+func (u User) RoleChoice() string {
+	if u.IsManager && !u.IsAdmin() {
+		return roleManager
+	}
+	return u.Role
+}
+
+// setChoice sets Role and IsManager from a role choice. Anything that is not a
+// choice is kept as the Role, for the caller to refuse.
+func (u *User) setChoice(choice string) {
+	u.Role, u.IsManager = choice, choice == roleManager
+	if u.IsManager {
+		u.Role = RoleMember
+	}
+}
+
 // UpTeam: people and projects, admins only. CSV import and export
 // (/team/import, /team/export) belong to the importer package.
 
@@ -77,7 +99,7 @@ func (a *App) teamPage(w http.ResponseWriter, r *http.Request, u *User) {
 // showTeam renders UpTeam. d carries a refused form, if there was one.
 func (a *App) showTeam(w http.ResponseWriter, r *http.Request, u *User, d teamData) {
 	ctx := r.Context()
-	rows, err := a.RDB.QueryContext(ctx, `SELECT id, email, name, role, active FROM users
+	rows, err := a.RDB.QueryContext(ctx, `SELECT id, email, name, role, active, is_manager FROM users
 		ORDER BY active DESC, name COLLATE NOCASE, id LIMIT ? OFFSET ?`, PageSize+1, (PageNumber(r)-1)*PageSize)
 	if err != nil {
 		a.ServerError(w, r, err)
@@ -86,7 +108,7 @@ func (a *App) showTeam(w http.ResponseWriter, r *http.Request, u *User, d teamDa
 	defer rows.Close()
 	for rows.Next() {
 		var p User
-		if err := rows.Scan(&p.ID, &p.Email, &p.Name, &p.Role, &p.Active); err != nil {
+		if err := rows.Scan(&p.ID, &p.Email, &p.Name, &p.Role, &p.Active, &p.IsManager); err != nil {
 			a.ServerError(w, r, err)
 			return
 		}
@@ -158,8 +180,8 @@ func (a *App) person(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, id int64) (User, error) {
 	var p User
-	err := q.QueryRowContext(ctx, `SELECT id, email, name, role, active FROM users WHERE id = ?`, id).
-		Scan(&p.ID, &p.Email, &p.Name, &p.Role, &p.Active)
+	err := q.QueryRowContext(ctx, `SELECT id, email, name, role, active, is_manager FROM users WHERE id = ?`, id).
+		Scan(&p.ID, &p.Email, &p.Name, &p.Role, &p.Active, &p.IsManager)
 	return p, err
 }
 
@@ -178,7 +200,7 @@ func personForm(r *http.Request) (User, error) {
 		return p, refusal("That is not an email address.")
 	}
 	p.Email = email
-	p.Role = r.PostFormValue("role")
+	p.setChoice(r.PostFormValue("role"))
 	if p.Role != RoleAdmin && p.Role != RoleMember {
 		return p, refusal("Choose a role.")
 	}
@@ -190,16 +212,17 @@ const emailTaken = refusal("Someone with that email is already on the team.")
 func (a *App) addPerson(w http.ResponseWriter, r *http.Request, u *User) {
 	p, err := personForm(r)
 	if err == nil {
-		_, err = a.DB.ExecContext(r.Context(), `INSERT INTO users (email, name, role, active, created_at) VALUES (?,?,?,1,?)`,
-			p.Email, p.Name, p.Role, Stamp(a.Now()))
+		_, err = a.DB.ExecContext(r.Context(), `INSERT INTO users (email, name, role, is_manager, active, created_at) VALUES (?,?,?,?,1,?)`,
+			p.Email, p.Name, p.Role, p.IsManager, Stamp(a.Now()))
 		if IsUnique(err) {
 			err = emailTaken
 		}
 	}
 	var no refusal
 	if errors.As(err, &no) {
-		a.showTeam(w, r, u, teamData{Error: string(no), Add: User{
-			Name: r.PostFormValue("name"), Email: r.PostFormValue("email"), Role: r.PostFormValue("role")}})
+		add := User{Name: r.PostFormValue("name"), Email: r.PostFormValue("email")}
+		add.setChoice(r.PostFormValue("role"))
+		a.showTeam(w, r, u, teamData{Error: string(no), Add: add})
 		return
 	}
 	a.teamDone(w, r, u, "/team", p.Name+" is on the team. They can sign in now.", err)
@@ -225,7 +248,8 @@ func (a *App) showPerson(w http.ResponseWriter, r *http.Request, u *User, why st
 	if why != "" {
 		d.Typed.Name = r.PostFormValue("name")
 		if !d.Self && !d.Listed {
-			d.Typed.Email, d.Typed.Role = r.PostFormValue("email"), r.PostFormValue("role")
+			d.Typed.Email = r.PostFormValue("email")
+			d.Typed.setChoice(r.PostFormValue("role"))
 		}
 	}
 	a.ui.Render(w, r, u, "person.html", Page{Title: p.Name, Nav: "team", Data: d, Status: refusedStatus(why)})
@@ -248,7 +272,8 @@ func (a *App) editPerson(w http.ResponseWriter, r *http.Request, u *User) {
 			if (changed || p.Role != RoleAdmin) && a.listed(old.Email) {
 				return refusal("This admin is set in the server configuration; their email and role are fixed.")
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE users SET name = ?, role = ? WHERE id = ?`, p.Name, p.Role, id); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE users SET name = ?, role = ?, is_manager = ? WHERE id = ?`,
+				p.Name, p.Role, p.IsManager, id); err != nil {
 				return err
 			}
 			if changed {

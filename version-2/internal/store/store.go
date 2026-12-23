@@ -1,7 +1,7 @@
 // Package store reads and writes tasks, projects and comments. It is the only
 // place that decides which tasks a person may see:
 //
-//   - an admin sees everything;
+//   - an admin or a team manager sees everything;
 //   - a member sees a task they created or are assigned to, or whose parent they
 //     created or are assigned to.
 //
@@ -79,7 +79,7 @@ func Visible(u *core.User, alias string) (string, []any) {
 	switch {
 	case !signedIn(u):
 		return "0", nil
-	case u.IsAdmin():
+	case u.IsLead():
 		return "1", nil
 	}
 	cond := `(A.created_by = ?
@@ -100,6 +100,20 @@ func CanSee(ctx context.Context, q Querier, u *core.User, id int64) (bool, error
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// SeesUnassigned reports whether u would still see task id without being one of
+// its assignees.
+func (s *Store) SeesUnassigned(ctx context.Context, u *core.User, id int64) (bool, error) {
+	if u.IsLead() {
+		return true, nil
+	}
+	var n int
+	err := s.app.RDB.QueryRowContext(ctx, `SELECT count(*) FROM tasks t LEFT JOIN tasks p ON p.id = t.parent_id
+		WHERE t.id = ? AND (t.created_by = ? OR p.created_by = ?
+			OR EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = p.id AND a.user_id = ?))`,
+		id, u.ID, u.ID, u.ID).Scan(&n)
+	return n > 0, err
 }
 
 // cleanLine makes one tidy line of a title or name.

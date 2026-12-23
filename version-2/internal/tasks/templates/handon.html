@@ -1,0 +1,16 @@
+{{define "head"}}{{template "tasks-assets"}}{{end}}
+
+{{define "content"}}
+{{with .Data}}
+<section class="card narrow stack">
+  <p class="kicker">{{.Task.Key}}</p>
+  <h1>Hand it <em>on?</em></h1>
+  <p><a href="/tasks/{{.Task.ID}}">{{.Task.Title}}</a> will leave your list{{if .To}} and go to {{.To}}{{end}}. You will not see it after that, so you cannot undo it. Nothing has changed yet.</p>
+  <form class="row" method="post" action="{{.Action}}">
+    {{template "send-again" .Fields}}
+    <button class="btn btn-primary" name="anyway" value="1">{{if .To}}Hand it on{{else}}Remove me{{end}}</button>
+    <a class="btn" href="{{.Cancel}}" autofocus>Cancel</a>
+  </form>
+</section>
+{{end}}
+{{end}}

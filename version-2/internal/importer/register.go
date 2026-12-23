@@ -78,9 +78,9 @@ func (im *importer) actingAdmin(ctx context.Context) (*core.User, error) {
 		first = im.app.Config.AdminEmails[0]
 	}
 	u := &core.User{}
-	err := im.app.RDB.QueryRowContext(ctx, `SELECT id, email, name, role, active FROM users
+	err := im.app.RDB.QueryRowContext(ctx, `SELECT id, email, name, role, active, is_manager FROM users
 		WHERE role = 'admin' AND active = 1 ORDER BY email = ? DESC, id LIMIT 1`, first).
-		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active)
+		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active, &u.IsManager)
 	if err != nil {
 		return nil, fmt.Errorf("no admin to import as (set UPDESK_ADMIN_EMAILS): %w", err)
 	}

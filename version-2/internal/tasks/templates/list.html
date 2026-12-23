@@ -16,15 +16,19 @@
   {{if .Month}}<input type="hidden" name="month" value="{{.Month}}">{{end}}
   {{if .Day}}<input type="hidden" name="day" value="{{.Day}}">{{end}}
   {{if .Status}}<input type="hidden" name="status" value="{{.Status}}">{{end}}
-  {{if .PersonID}}<input type="hidden" name="person" value="{{.PersonID}}">{{end}}
+  {{if and .PersonID (not .People)}}<input type="hidden" name="person" value="{{.PersonID}}">{{end}}
   <input type="search" name="q" value="{{.Search}}" placeholder="Search this view" aria-label="Search this view">
   <select name="project" data-autosubmit aria-label="Project">
     <option value="">All projects</option>
     {{range .Projects}}<option value="{{.ID}}"{{if eq .ID $.Data.ProjectID}} selected{{end}}>{{.Name}}</option>{{end}}
   </select>
+  {{if .People}}<select name="person" data-autosubmit aria-label="Person">
+    <option value="">Everyone</option>
+    {{range .People}}<option value="{{.ID}}"{{if eq .ID $.Data.PersonID}} selected{{end}}>{{.Name}}</option>{{end}}
+  </select>{{end}}
   <button class="btn btn-sm">Filter</button>
   {{if .Status}}<a class="chip" href="{{.ClearStatus}}" title="Remove this filter">Status: {{status .Status}} &times;</a>{{end}}
-  {{if .PersonID}}<a class="chip" href="{{.ClearPerson}}" title="Remove this filter">Person{{with .PersonName}}: {{.}}{{end}} &times;</a>{{end}}
+  {{if and .PersonID (not .People)}}<a class="chip" href="{{.ClearPerson}}" title="Remove this filter">Person{{with .PersonName}}: {{.}}{{end}} &times;</a>{{end}}
 </form>
 
 {{if .Calendar}}{{with .Calendar}}
@@ -50,15 +54,13 @@
 {{if .Tasks}}
 <ul class="trows">
   {{range .Tasks}}<li class="trow{{if not .Open}} is-done{{end}}">
+    <span class="c-tick">{{template "task-tick" .}}</span>
     <span class="key">{{.Key}}</span>
     <div class="trow-main">
       <a class="trow-title" href="/tasks/{{.ID}}">{{.Title}}</a>
-      <span class="trow-sub">{{template "task-context" .}}</span>
+      <span class="trow-sub">{{template "task-context" .}}{{if .Overdue}}<span class="pill pill-bad">{{late .DaysLate}}</span>{{end}}{{if eq $.Data.Info.Tab "shipped"}}<span class="mono">Done {{date .CompletedAt}}</span>{{if .Delivery}}<span class="pill {{deliveryclass .Task}}">{{.Delivery}}</span>{{end}}{{end}}</span>
     </div>
-    <span class="c-pri">{{template "priority" .Priority}}</span>
-    <span class="c-status">{{template "status" .Status}}</span>
-    <span class="c-due">{{if eq $.Data.Info.Tab "shipped"}}<span class="mono">{{date .CompletedAt}}</span> {{if .Delivery}}<span class="pill {{deliveryclass .}}">{{.Delivery}}</span>{{end}}{{else}}{{template "task-due" .}}{{end}}</span>
-    <span class="c-who">{{template "task-who" .}}</span>
+    {{template "task-edit" .}}
   </li>{{end}}
 </ul>
 {{else}}

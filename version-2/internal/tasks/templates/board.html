@@ -21,24 +21,14 @@
   {{range .Columns}}<section class="column" data-status="{{.Status}}" aria-label="{{status .Status}}">
     <h2 class="column-head"><span>{{status .Status}}{{if eq .Status "done"}} · 14 days{{end}}</span><span class="muted">{{len .Tasks}}{{if .More}}+{{end}}</span></h2>
     <div class="column-body">
-      {{range .Tasks}}<article class="task-card{{if eq .Priority 1}} is-urgent{{end}}">
+      {{range .Rows}}<article class="task-card{{if eq .Priority 1}} is-urgent{{end}}">
         <div class="row between">
-          <span class="key">{{.Key}}</span>
-          {{template "priority" .Priority}}
+          <span class="row">{{template "task-tick" .}}<span class="key">{{.Key}}</span></span>
+          {{if .Overdue}}<span class="pill pill-bad">{{late .DaysLate}}</span>{{end}}
         </div>
         <a href="/tasks/{{.ID}}" draggable="false">{{.Title}}</a>
         <div class="trow-sub">{{template "task-context" .}}</div>
-        <div class="row between">
-          <span>{{template "task-due" .}}</span>
-          {{template "task-who" .}}
-        </div>
-        <form method="post" action="/tasks/{{.ID}}/status" class="card-move">
-          <input type="hidden" name="next" value="{{$.Data.Here}}">
-          <select name="status" data-autosubmit aria-label="Status of {{.Key}}">
-            {{$current := .Status}}{{range statuses}}<option value="{{.}}"{{if eq . $current}} selected{{end}}>{{status .}}</option>{{end}}
-          </select>
-          <button class="btn btn-sm no-js">Move</button>
-        </form>
+        {{template "task-edit" .}}
       </article>{{end}}
     </div>
     {{if .More}}<a class="column-more" href="{{.MoreURL}}">See all</a>{{end}}

@@ -685,3 +685,19 @@ func TestConnectPageAndDisconnect(t *testing.T) {
 		t.Errorf("twice: %d", res.Code)
 	}
 }
+
+// A lead is warned that the connection covers every task.
+func TestConsentWarnsLeads(t *testing.T) {
+	h := newHarness(t)
+	lead := h.AddManager("Tara Lead", "tara@example.com")
+	const warning = "covers every open task"
+	for u, want := range map[*core.User]string{h.Admin: "You are an admin", lead: "You are a team manager", h.Member: ""} {
+		page := h.browse(h.session(u), "/oauth/authorize?"+request(codeClient, codeBack).Encode()).Body.String()
+		if want == "" && strings.Contains(page, warning) {
+			t.Errorf("%s is warned", u.Name)
+		}
+		if want != "" && !strings.Contains(page, want+", so that "+warning) {
+			t.Errorf("%s is not warned", u.Name)
+		}
+	}
+}

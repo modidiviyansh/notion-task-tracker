@@ -85,11 +85,21 @@ func (e *Env) AddUser(name, email, role string) *core.User {
 func (e *Env) lookup(email string) *core.User {
 	e.t.Helper()
 	u := &core.User{}
-	if err := e.RDB.QueryRow(`SELECT id, email, name, role, active FROM users WHERE email = ?`, email).
-		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active); err != nil {
+	if err := e.RDB.QueryRow(`SELECT id, email, name, role, active, is_manager FROM users WHERE email = ?`, email).
+		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active, &u.IsManager); err != nil {
 		e.t.Fatalf("coretest: user %s: %v", email, err)
 	}
 	return u
+}
+
+// AddManager inserts an active team manager.
+func (e *Env) AddManager(name, email string) *core.User {
+	e.t.Helper()
+	e.AddUser(name, email, core.RoleMember)
+	if _, err := e.DB.Exec(`UPDATE users SET is_manager = 1 WHERE email = ?`, email); err != nil {
+		e.t.Fatalf("coretest: add manager: %v", err)
+	}
+	return e.lookup(email)
 }
 
 // AddProject inserts a project and returns its id.

@@ -2,7 +2,7 @@
 {{$d := .Data}}
 <header class="page-head">
   <div><p class="kicker">UpHours</p><h1>Time well <em>spent.</em></h1></div>
-  {{if .User.IsAdmin}}<div class="row"><a class="btn" href="/hours/approvals">Approvals and export{{if $d.Waiting}} <span class="pill pill-warn">{{$d.Waiting}}</span>{{end}}</a></div>{{end}}
+  {{if .User.IsLead}}<div class="row"><a class="btn" href="/hours/approvals">Approvals{{if .User.IsAdmin}} and export{{end}}{{if $d.Waiting}} <span class="pill pill-warn">{{$d.Waiting}}</span>{{end}}</a></div>{{end}}
 </header>
 
 {{with $d.Typed.Error}}<p class="flash flash-error" role="alert">{{.}}</p>{{end}}

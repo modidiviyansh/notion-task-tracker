@@ -35,7 +35,6 @@ func Register(app *core.App) {
 	h := &handler{app: app, store: store.New(app), views: app.Views(files, "templates/*.html")}
 
 	app.Page("GET /{$}", h.next)
-	app.Page("POST /next/tasks/{id}/done", h.done)
 
 	app.Page("GET /notices", h.notices)
 	app.AdminPage("POST /notices", h.addNotice)

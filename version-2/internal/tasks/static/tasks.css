@@ -16,23 +16,32 @@
 .trow-sub:empty { display: none; }
 .trow-sub a { color: inherit; }
 .trow.is-done .trow-title, .sub.is-done .trow-title { color: var(--muted); }
-.c-pri { width: 90px; flex: none; }
-.c-status { width: 96px; flex: none; }
-.c-due { width: 190px; flex: none; text-align: right; }
-.c-who { width: 96px; flex: none; text-align: right; }
+.c-tick { width: 20px; flex: none; }
 .due.is-late { color: var(--bad); font-weight: 500; }
-@media (max-width: 1100px) {
-  .trow { flex-wrap: wrap; row-gap: 3px; }
-  .trow-main { flex-basis: calc(100% - 80px); }
-  .c-pri, .c-status, .c-due, .c-who { width: auto; text-align: left; }
-  .c-pri:empty, .c-due:empty, .c-who:empty { display: none; }
-  .c-who { margin-left: auto; }
+
+/* change a task from a row or card */
+.c-tick form, .task-card .row form, .edit form { margin: 0; }
+.task-card .tick::before, .c-tick .tick::before { content: ""; position: absolute; inset: -8px; } /* easier to hit */
+.edit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-items: center; }
+.edit form { display: flex; gap: 4px; min-width: 0; }
+.edit select, .edit input { min-width: 0; min-height: 28px; padding: 2px 6px; font-size: 12px; }
+.edit a { font-size: 12px; }
+.edit .is-late, .edit .is-urgent { color: var(--bad); }
+.edit .is-empty { color: var(--warn); }
+.trow .edit { flex: none; grid-template-columns: 112px 108px 130px 140px; }
+html:not(.js) .trow { flex-wrap: wrap; }
+html:not(.js) .trow .edit { flex-basis: 100%; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+@media (max-width: 1180px) {
+  .trow { flex-wrap: wrap; row-gap: 5px; }
+  .trow-main { flex-basis: calc(100% - 102px); }
+  .trow .edit { flex-basis: 100%; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 }
 
 /* board */
 .page-head .toolbar-row { margin: 0; }
 .task-card.is-urgent { border-left: 3px solid var(--bad); }
-.card-move { display: flex; gap: 6px; margin: 0; }
+@media (min-width: 861px) { .board { grid-auto-columns: minmax(264px, 1fr); } } /* room for two controls a line */
+.task-card .edit input { padding-inline: 4px; }
 .column-more { display: block; padding: 8px 6px 2px; text-align: center; font-size: 13px; }
 
 /* calendar */

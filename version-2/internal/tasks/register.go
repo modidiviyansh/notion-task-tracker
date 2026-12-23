@@ -58,6 +58,7 @@ func Register(app *core.App) {
 	app.Page("GET /tasks/{id}", f.show)
 	app.Page("POST /tasks/{id}", f.update)
 	app.Page("POST /tasks/{id}/status", f.setStatus)
+	app.Page("POST /tasks/{id}/set", f.set)
 	app.Page("POST /tasks/{id}/subtasks", f.addSubtask)
 	app.Page("POST /tasks/{id}/comments", f.addComment)
 	app.AdminPage("POST /tasks/{id}/delete", f.remove)

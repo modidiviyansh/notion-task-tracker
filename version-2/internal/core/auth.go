@@ -121,9 +121,9 @@ func (a *App) session(r *http.Request) (*User, error) {
 	}
 	u := &User{}
 	err = a.RDB.QueryRowContext(r.Context(), `
-		SELECT u.id, u.email, u.name, u.role, u.active FROM sessions s JOIN users u ON u.id = s.user_id
+		SELECT u.id, u.email, u.name, u.role, u.active, u.is_manager FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`,
-		hashHex(c.Value), Stamp(a.Now())).Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active)
+		hashHex(c.Value), Stamp(a.Now())).Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.Active, &u.IsManager)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -411,7 +411,7 @@ func (a *App) bootstrapAdmins(ctx context.Context) error {
 	for _, email := range a.Config.AdminEmails {
 		if _, err := a.DB.ExecContext(ctx, `
 			INSERT INTO users (email, name, role, active, created_at) VALUES (?,?,'admin',1,?)
-			ON CONFLICT(email) DO UPDATE SET role = 'admin', active = 1`,
+			ON CONFLICT(email) DO UPDATE SET role = 'admin', is_manager = 0, active = 1`,
 			email, nameFromEmail(email), Stamp(a.Now())); err != nil {
 			return err
 		}

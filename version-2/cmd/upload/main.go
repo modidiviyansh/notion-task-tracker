@@ -48,6 +48,7 @@ type options struct {
 // The kinds of request, as reported.
 const (
 	kindPage    = "page view"
+	kindTeam    = "team today"
 	kindSearch  = "search"
 	kindWrite   = "task write"
 	kindComment = "comment"
@@ -55,7 +56,7 @@ const (
 	kindAdd     = "claude write"
 )
 
-var kindsInOrder = []string{kindPage, kindSearch, kindWrite, kindComment, kindRead, kindAdd}
+var kindsInOrder = []string{kindPage, kindTeam, kindSearch, kindWrite, kindComment, kindRead, kindAdd}
 
 // stats collects every request's outcome.
 type stats struct {
@@ -324,7 +325,7 @@ func (v *visitor) open(ctx context.Context) {
 	})
 }
 
-var pages = []string{"/", "/board", "/tasks", "/tasks?tab=focus", "/tasks?tab=mine", "/tasks?tab=upcoming",
+var pages = []string{"/", "/?view=mine", "/board", "/tasks", "/tasks?tab=focus", "/tasks?tab=mine", "/tasks?tab=upcoming",
 	"/tasks?tab=slipping", "/tasks?tab=shipped", "/tasks?tab=all&page=3", "/docs", "/hours", "/leave", "/analytics",
 	"/notices", "/links", "/connect", "/tasks/new"}
 
@@ -334,6 +335,9 @@ var adminPages = []string{"/team", "/tasks?tab=unowned", "/hours/approvals", "/l
 func (v *visitor) act(ctx context.Context) {
 	v.n++
 	switch roll := v.rnd.IntN(100); {
+	case roll < 7 && v.who.Role == "admin":
+		// The home page as a lead: Team today, the heaviest page.
+		v.view(ctx, kindTeam, "team today", "/")
 	case roll < 25:
 		path := v.pick(pages)
 		if v.who.Role == "admin" && v.rnd.IntN(8) == 0 {
@@ -359,7 +363,7 @@ func (v *visitor) act(ctx context.Context) {
 		v.submit(ctx, kindWrite, "quick add", "/tasks/quick", url.Values{"text": {text}})
 	case roll < 77 && len(v.tasks) > 0:
 		status := v.pick([]string{"todo", "doing", "review", "done"})
-		v.submit(ctx, kindWrite, "move", "/tasks/"+v.pick(v.tasks)+"/status", url.Values{"status": {status}})
+		v.submit(ctx, kindWrite, "move", "/tasks/"+v.pick(v.tasks)+"/status", url.Values{"status": {status}, "anyway": {"1"}})
 	case roll < 85 && len(v.tasks) > 0:
 		v.submit(ctx, kindComment, "comment", "/tasks/"+v.pick(v.tasks)+"/comments",
 			url.Values{"body": {"Load test: " + v.pick(words) + " " + strconv.Itoa(v.n)}})

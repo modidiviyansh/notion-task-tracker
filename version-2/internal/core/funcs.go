@@ -20,6 +20,7 @@ var ist = time.FixedZone("IST", 5*3600+30*60)
 var (
 	Statuses   = []string{"backlog", "todo", "doing", "review", "done", "archived"}
 	Priorities = []int{1, 2, 3, 4}
+	Repeats    = []string{"daily", "weekdays", "weekly", "monthly"}
 )
 
 var statusLabels = map[string]string{
@@ -28,6 +29,10 @@ var statusLabels = map[string]string{
 }
 
 var priorityLabels = [...]string{"", "P1 Urgent", "P2 High", "P3 Medium", "P4 Low"}
+
+var repeatLabels = map[string]string{
+	"daily": "Daily", "weekdays": "Weekdays", "weekly": "Weekly", "monthly": "Monthly",
+}
 
 // StatusLabel names a stored status.
 func StatusLabel(s string) string {
@@ -43,6 +48,14 @@ func PriorityLabel(p int) string {
 		return ""
 	}
 	return priorityLabels[p]
+}
+
+// RepeatLabel names a stored repeat rule.
+func RepeatLabel(s string) string {
+	if l, ok := repeatLabels[s]; ok {
+		return l
+	}
+	return s
 }
 
 // Key is the public name of a task, "UP-12".

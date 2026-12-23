@@ -32,7 +32,7 @@ type scheduler struct {
 func newScheduler(app *core.App) *scheduler {
 	s := &scheduler{app: app, store: store.New(app)}
 	s.jobs = []job{
-		{name: "urgent", slot: weekdaysAt(9), run: s.urgentAlert},
+		{name: "morning", slot: weekdaysAt(9), run: s.morningSummary},
 		{name: "digest", slot: fridaysAt(17), run: s.weeklyDigest},
 		{name: "backup", slot: everySixHours, retry: true, run: func(ctx context.Context) error {
 			_, err := app.Backup(ctx)

@@ -1,0 +1,201 @@
+{{define "head"}}<link rel="stylesheet" href="{{asset "hours/hours.css"}}">{{end}}
+
+{{define "content"}}
+{{$d := .Data}}
+<header class="page-head">
+  <div><p class="kicker">UpHours</p><h1>Time well <em>spent.</em></h1></div>
+  {{if .User.IsLead}}<div class="row"><a class="btn" href="/hours/approvals">Approvals{{if .User.IsAdmin}} and export{{end}}{{if $d.Waiting}} <span class="pill pill-warn">{{$d.Waiting}}</span>{{end}}</a></div>{{end}}
+</header>
+
+<nav class="tabs" aria-label="Hours views">
+  <a href="/hours?day={{$d.Day}}" aria-current="page">Day</a>
+  <a href="/hours?week={{$d.Week}}">Week</a>
+</nav>
+
+{{with $d.SaveError}}<p class="flash flash-error" role="alert">{{.}}</p>{{end}}
+{{with $d.AddTyped.Error}}<p class="flash flash-error" role="alert">{{.}}</p>{{end}}
+
+{{range $d.SentBack}}<p class="flash flash-error">The week of {{date .}} was sent back. <a href="/hours?week={{.}}">Fix it</a></p>{{end}}
+
+<div class="toolbar-row hours-nav">
+  <a class="btn btn-sm" href="/hours?day={{$d.PrevDay}}">{{if eq $d.Day $d.Today}}Yesterday{{else}}Previous{{end}}</a>
+  <strong class="mono">{{weekday $d.Day}} {{date $d.Day}}</strong>
+  {{if $d.NextDay}}<a class="btn btn-sm" href="/hours?day={{$d.NextDay}}">Next</a>{{end}}
+  {{if ne $d.Day $d.Today}}<a class="btn btn-sm" href="/hours">Today</a>{{end}}
+  <form method="get" action="/hours" class="row hours-jump">
+    <input type="date" name="day" value="{{$d.Day}}" max="{{$d.Today}}" data-autosubmit aria-label="Jump to day">
+    <button class="btn btn-sm no-js">Go</button>
+  </form>
+  <span class="pill{{if eq $d.Sheet.Status "approved"}} pill-ok{{else if eq $d.Sheet.Status "submitted"}} pill-info{{else if eq $d.Sheet.Status "rejected"}} pill-bad{{end}}">{{sheetLabel $d.Sheet.Status}}</span>
+</div>
+
+{{if eq $d.Sheet.Status "rejected"}}<p class="flash flash-error">Sent back: {{$d.Sheet.Note}}</p>{{end}}
+
+<section class="card">
+  <div class="week-strip" aria-label="Days of this week">
+    {{range $d.WeekDays}}
+      {{if le .Day $d.Today}}
+      <a class="day-chip{{if eq .Day $d.Day}} is-current{{end}}{{if eq .Day $d.Today}} is-today{{end}}" href="/hours?day={{.Day}}"{{if eq .Day $d.Day}} aria-current="date"{{end}}>
+        <span class="day-chip-name">{{weekday .Day}}</span>
+        <span class="day-chip-date">{{date .Day}}</span>
+        <span class="day-chip-time">{{if .Minutes}}{{duration .Minutes}}{{else}}0{{end}}</span>
+      </a>
+      {{else}}
+      <span class="day-chip is-future">
+        <span class="day-chip-name">{{weekday .Day}}</span>
+        <span class="day-chip-date">{{date .Day}}</span>
+        <span class="day-chip-time">0</span>
+      </span>
+      {{end}}
+    {{end}}
+  </div>
+  <div class="row between hours-week-meta">
+    <p class="muted mono">Week of {{date $d.Week}}: <strong>{{duration $d.WeekTotal}}</strong> · Day: <strong>{{duration $d.DayTotal}}</strong></p>
+    <div class="row">
+      <a class="btn btn-sm" href="/hours?week={{$d.Week}}">Week view</a>
+      {{if $d.CanSubmit}}<form method="post" action="/hours/submit">
+        <input type="hidden" name="week" value="{{$d.Week}}">
+        <input type="hidden" name="next" value="/hours?day={{$d.Day}}">
+        <button class="btn btn-sm btn-primary" data-confirm="Submit this week? It will be locked.">Submit week</button>
+      </form>{{end}}
+    </div>
+  </div>
+</section>
+
+{{if $d.Sheet.Locked}}
+<p class="muted">This week is locked.</p>
+{{else if gt $d.Day $d.Today}}
+<p class="muted">That day has not happened yet.</p>
+{{end}}
+
+<section class="card">
+  <div class="row between hours-head">
+    <h2 class="card-title">{{if eq $d.Day $d.Today}}Today's hours{{else}}{{weekday $d.Day}} {{date $d.Day}}{{end}}</h2>
+    <span class="mono muted">{{if $d.DayTotal}}{{duration $d.DayTotal}} logged{{else}}0 logged{{end}}</span>
+  </div>
+  {{if $d.Groups}}
+    {{if $d.Editable}}
+    <form method="post" action="/hours/day" class="hours-sheet">
+      <input type="hidden" name="day" value="{{$d.Day}}">
+      <ul class="list hours-list">
+        {{range $d.Groups}}
+          {{if .ParentHeader}}
+          <li class="list-row hours-parent-head">
+            <div class="grow">
+              {{if .ParentVisible}}<a class="hours-task-title" href="/tasks/{{.ParentID}}"><span class="key">{{taskkey .ParentID}}</span> {{.ParentTitle}}</a>
+              {{else}}<span class="hours-task-title"><span class="key">{{taskkey .ParentID}}</span> {{.ParentTitle}}</span>{{end}}
+            </div>
+          </li>
+          {{end}}
+          {{range .Rows}}{{template "dayrow" dict "Row" . "Sub" false}}{{end}}
+          {{range .Subtasks}}{{template "dayrow" dict "Row" . "Sub" true}}{{end}}
+        {{end}}
+      </ul>
+      {{template "pager" $d.Pager}}
+      <div class="row end hours-save-bar">
+        <button class="btn btn-primary">Save</button>
+      </div>
+    </form>
+    {{range $d.Groups}}
+      {{range .Rows}}{{if .EntryID}}<form id="del-{{.EntryID}}" method="post" action="/hours/{{.EntryID}}/delete"><input type="hidden" name="next" value="/hours?day={{$d.Day}}"></form>{{end}}{{end}}
+      {{range .Subtasks}}{{if .EntryID}}<form id="del-{{.EntryID}}" method="post" action="/hours/{{.EntryID}}/delete"><input type="hidden" name="next" value="/hours?day={{$d.Day}}"></form>{{end}}{{end}}
+    {{end}}
+    {{else}}
+    <ul class="list hours-list">
+      {{range $d.Groups}}
+        {{if .ParentHeader}}
+        <li class="list-row hours-parent-head">
+          <div class="grow">
+            {{if .ParentVisible}}<a class="hours-task-title" href="/tasks/{{.ParentID}}"><span class="key">{{taskkey .ParentID}}</span> {{.ParentTitle}}</a>
+            {{else}}<span class="hours-task-title"><span class="key">{{taskkey .ParentID}}</span> {{.ParentTitle}}</span>{{end}}
+          </div>
+        </li>
+        {{end}}
+        {{range .Rows}}{{template "dayrow_ro" dict "Row" . "Sub" false}}{{end}}
+        {{range .Subtasks}}{{template "dayrow_ro" dict "Row" . "Sub" true}}{{end}}
+      {{end}}
+    </ul>
+    {{template "pager" $d.Pager}}
+    {{end}}
+  {{else}}
+  <div class="empty"><p>{{if $d.Editable}}No tasks picked, in progress, or logged for this day yet.{{else}}Nothing logged on this day.{{end}}</p></div>
+  {{end}}
+</section>
+
+{{if or $d.AddTyped.Error $d.Editable}}
+<section class="card">
+  <h2 class="card-title">Add another task</h2>
+  {{if $d.Tasks}}
+  <form method="post" action="/hours" class="form-row">
+    <input type="hidden" name="day" value="{{$d.Day}}">
+    <input type="hidden" name="next" value="/hours?day={{$d.Day}}">
+    <label class="field">Task
+      <select name="task_id" required>
+        <option value="">Choose a task</option>
+        {{range $d.Tasks}}<option value="{{.ID}}"{{if eq .ID $d.Picked}} selected{{end}}>{{taskkey .ID}} {{.Title}}</option>{{end}}
+      </select>
+    </label>
+    <label class="field">Hours <input type="text" name="hours" value="{{$d.AddTyped.Hours}}" required maxlength="5" inputmode="decimal" placeholder="1.5 or 1:30" autocomplete="off"></label>
+    <label class="field">Note <input type="text" name="note" value="{{$d.AddTyped.Note}}" maxlength="500" autocomplete="off"></label>
+    <button class="btn">Add</button>
+  </form>
+  {{else}}
+  <p class="hint">No open tasks assigned to you. Log time on another task from its own page.</p>
+  {{end}}
+</section>
+{{end}}
+{{end}}
+
+{{define "dayrow"}}
+{{$r := .Row}}
+<li class="list-row hours-row{{if .Sub}} is-sub{{end}}">
+  <div class="grow hours-task">
+    {{if $r.Seen}}
+      <a class="hours-task-title" href="/tasks/{{$r.TaskID}}"><span class="key">{{taskkey $r.TaskID}}</span> {{$r.Title}}</a>
+      <p class="hours-meta">
+        {{if $r.Picked}}<span class="pill pill-info">Picked</span>{{end}}
+        {{if eq $r.Status "doing"}}<span class="pill st-doing">In Progress</span>{{else if and (ne $r.Status "") (ne $r.Status "todo")}}<span class="pill st-{{$r.Status}}">{{status $r.Status}}</span>{{end}}
+        {{if $r.Project}}<span class="muted">{{$r.Project}}</span>{{end}}
+      </p>
+    {{else}}
+      <span class="muted">A task no longer shared with you</span>
+    {{end}}
+  </div>
+  {{if $r.Seen}}
+    <div class="hours-inputs">
+      {{if $r.EntryID}}
+        <input type="hidden" name="entry_id" value="{{$r.EntryID}}">
+        <input class="hours-input" type="text" name="entry_hours_{{$r.EntryID}}" value="{{$r.Hours}}" maxlength="5" inputmode="decimal" placeholder="1.5 or 1:30" autocomplete="off" aria-label="Hours for {{taskkey $r.TaskID}} {{$r.Title}}">
+        <input class="note-input" type="text" name="entry_note_{{$r.EntryID}}" value="{{$r.Note}}" maxlength="500" placeholder="Note" autocomplete="off" aria-label="Note for {{taskkey $r.TaskID}} {{$r.Title}}">
+        <button type="submit" class="btn btn-sm btn-ghost" form="del-{{$r.EntryID}}" data-confirm="Remove this entry?">Remove</button>
+      {{else}}
+        <input type="hidden" name="task_id" value="{{$r.TaskID}}">
+        <input class="hours-input" type="text" name="task_hours_{{$r.TaskID}}" value="{{$r.Hours}}" maxlength="5" inputmode="decimal" placeholder="1.5 or 1:30" autocomplete="off" aria-label="Hours for {{taskkey $r.TaskID}} {{$r.Title}}">
+        <input class="note-input" type="text" name="task_note_{{$r.TaskID}}" value="{{$r.Note}}" maxlength="500" placeholder="Note" autocomplete="off" aria-label="Note for {{taskkey $r.TaskID}} {{$r.Title}}">
+      {{end}}
+    </div>
+  {{else}}
+    <div class="hours-inputs">
+      {{if $r.Note}}<span class="muted grow">{{$r.Note}}</span>{{end}}
+      <span class="mono">{{duration $r.Minutes}}</span>
+      {{if $r.EntryID}}<button type="submit" class="btn btn-sm btn-ghost" form="del-{{$r.EntryID}}" data-confirm="Remove this entry?">Remove</button>{{end}}
+    </div>
+  {{end}}
+</li>
+{{end}}
+
+{{define "dayrow_ro"}}
+{{$r := .Row}}
+<li class="list-row hours-row{{if .Sub}} is-sub{{end}}">
+  <div class="grow hours-task">
+    {{if $r.Seen}}
+      <a class="hours-task-title" href="/tasks/{{$r.TaskID}}"><span class="key">{{taskkey $r.TaskID}}</span> {{$r.Title}}</a>
+      {{if $r.Note}}<p class="hours-meta muted">{{$r.Note}}</p>{{end}}
+    {{else}}
+      <span class="muted">A task no longer shared with you</span>
+      {{if $r.Note}}<p class="hours-meta muted">{{$r.Note}}</p>{{end}}
+    {{end}}
+  </div>
+  <span class="mono">{{duration $r.Minutes}}</span>
+</li>
+{{end}}

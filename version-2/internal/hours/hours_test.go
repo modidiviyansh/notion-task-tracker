@@ -137,10 +137,16 @@ func TestLoggingNeedsAVisibleTask(t *testing.T) {
 	if e.minutes(e.Member) != 90 || e.minutes(e.Admin) != 120 {
 		t.Fatalf("minutes: member %d, admin %d", e.minutes(e.Member), e.minutes(e.Admin))
 	}
-	// The picker offers only what the person can see.
+	// The picker offers only what the person can see, and a hidden parent is
+	// never linked or offered in the picker.
 	body := e.page(e.Member, "/hours")
-	if !strings.Contains(body, "Shared child") || strings.Contains(body, "Secret parent") {
+	sel := body[strings.Index(body, `<select name="task_id"`):]
+	sel = sel[:strings.Index(sel, `</select>`)]
+	if !strings.Contains(sel, "Shared child") || strings.Contains(sel, "Secret parent") {
 		t.Error("picker shows the wrong tasks")
+	}
+	if strings.Contains(body, "/tasks/"+strconv.FormatInt(parent, 10)) {
+		t.Error("hidden parent is linked")
 	}
 }
 

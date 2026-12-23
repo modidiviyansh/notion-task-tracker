@@ -32,7 +32,7 @@
     </div>
     {{if eq $i 0}}
     <details class="day-quick">
-      <summary class="lane-add" data-upadd>+ Add</summary>
+      <summary class="lane-add">+ Add</summary>
       <form class="day-quick-form" method="post" action="/tasks/quick">
         <input type="hidden" name="today" value="1">
         <input type="text" name="text" required maxlength="500" autocomplete="off" placeholder="Add a task for today" aria-label="Add a task for today">
@@ -51,7 +51,7 @@
   <p class="big">{{if $data.Lead}}Nothing open for <em>you.</em>{{else}}All caught <em>up.</em>{{end}}</p>
   <p>Add a task, or pick the next thing from <a href="/tasks?tab=focus">Focus</a>.</p>
   <details class="day-quick day-quick-empty">
-    <summary class="btn btn-primary" data-upadd>+ Add</summary>
+    <summary class="btn btn-primary">+ Add</summary>
     <form class="day-quick-form" method="post" action="/tasks/quick">
       <input type="hidden" name="today" value="1">
       <input type="text" name="text" required maxlength="500" autocomplete="off" placeholder="Add a task for today" aria-label="Add a task for today">

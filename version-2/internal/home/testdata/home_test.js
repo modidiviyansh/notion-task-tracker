@@ -58,18 +58,22 @@ function main() {
     closest: (s) => (s === ".lane[data-person-id]" ? lane2 : null),
   };
   const submitted = [];
-  const valInput = { value: "" };
+  const seenInput = { value: "" };
+  let chosen = [];
   const handoffForm = {
     action: "/tasks/0/set",
     setAttribute(k, v) { if (k === "action") this.action = v; },
-    querySelector: (s) => (s === 'input[name="value"]' ? valInput : null),
-    requestSubmit() { submitted.push({ action: this.action, value: valInput.value }); },
+    querySelector: (s) => (s === 'input[name="was_assignees"]' ? seenInput : null),
+    querySelectorAll: () => chosen.map((el) => ({ remove() { chosen = chosen.filter((c) => c !== el); } })),
+    appendChild: (el) => chosen.push(el),
+    requestSubmit() { submitted.push({ action: this.action, was: seenInput.value, value: chosen.map((c) => c.value).join(",") }); },
   };
   const pop = { open: true, contains: () => false };
   const mainEl = {
     querySelectorAll: (s) => (s.includes("data-task-id") ? cards : []),
   };
   const document = Object.assign(target(), {
+    createElement: () => ({}),
     getElementById: (id) => (id === "main" ? mainEl : id === "lane-handoff-form" ? handoffForm : null),
     querySelectorAll: (s) => {
       if (s === ".lane.is-over") return [lane2];
@@ -101,7 +105,7 @@ function main() {
     target: { closest: (s) => (s === ".lane[data-person-id]" ? lane2 : null) },
     preventDefault() {},
   });
-  assert.deepStrictEqual(submitted, [{ action: "/tasks/10/set", value: "3,2" }], "multi-assignee handoff preserves co-owner");
+  assert.deepStrictEqual(submitted, [{ action: "/tasks/10/set", was: "1,3", value: "3,2" }], "multi-assignee handoff preserves co-owner");
 
   // Dragging from unowned tray assigns to person 2.
   document.emit("dragend");
@@ -114,7 +118,7 @@ function main() {
     target: { closest: (s) => (s === ".lane[data-person-id]" ? lane2 : null) },
     preventDefault() {},
   });
-  assert.deepStrictEqual(submitted[1], { action: "/tasks/20/set", value: "2" }, "tray drop assigns to target person");
+  assert.deepStrictEqual(submitted[1], { action: "/tasks/20/set", was: "", value: "2" }, "tray drop assigns to target person");
 
   // Escape closes open popovers.
   let escPrevented = false;

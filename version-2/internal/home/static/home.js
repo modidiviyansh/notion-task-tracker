@@ -27,7 +27,7 @@
       if (id !== fromPerson && out.indexOf(id) === -1) out.push(id);
     });
     if (toPerson && out.indexOf(toPerson) === -1) out.push(toPerson);
-    return out.join(",");
+    return out;
   }
 
   function handoff(card, fromPerson, toPerson) {
@@ -35,8 +35,16 @@
     var form = document.getElementById("lane-handoff-form");
     if (!taskId || !form) return;
     form.setAttribute("action", "/tasks/" + taskId + "/set");
-    var val = form.querySelector('input[name="value"]');
-    if (val) val.value = nextAssignees(card, fromPerson, toPerson);
+    // Send what was on screen and what it should become; the server merges.
+    form.querySelector('input[name="was_assignees"]').value = card.getAttribute("data-assignees") || "";
+    form.querySelectorAll('input[name="assignee"]').forEach(function (el) { el.remove(); });
+    nextAssignees(card, fromPerson, toPerson).forEach(function (id) {
+      var el = document.createElement("input");
+      el.type = "hidden";
+      el.name = "assignee";
+      el.value = id;
+      form.appendChild(el);
+    });
     if (form.requestSubmit) form.requestSubmit();
     else form.submit();
   }

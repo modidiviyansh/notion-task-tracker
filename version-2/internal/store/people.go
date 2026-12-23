@@ -149,6 +149,7 @@ type ProjectSummary struct {
 	Total    int
 	Minutes  int
 	Docs     []DocRef
+	Late     int // open tasks past their date, counted over all of them
 }
 
 // ProjectSummary returns one person's summary of project id, or ErrNotFound.
@@ -192,10 +193,22 @@ func (s *Store) ProjectSummary(ctx context.Context, u *core.User, id int64) (Pro
 	rows.Close()
 
 	ids, err := collect(ctx, s.app.RDB, scanID, `SELECT t.id FROM tasks t
-		WHERE t.project_id = ? AND `+vis+`
-		ORDER BY (t.status IN ('done','archived')), t.priority = 0, t.priority, t.due_date IS NULL, t.due_date, t.id
+		WHERE t.project_id = ? AND t.status NOT IN ('done','archived') AND `+vis+`
+		ORDER BY t.priority = 0, t.priority, t.due_date IS NULL, t.due_date, t.id
 		LIMIT 500`, args...)
 	if err != nil {
+		return ProjectSummary{}, err
+	}
+	done, err := collect(ctx, s.app.RDB, scanID, `SELECT t.id FROM tasks t
+		WHERE t.project_id = ? AND t.status = 'done' AND `+vis+`
+		ORDER BY t.completed_at DESC, t.id DESC LIMIT 50`, args...)
+	if err != nil {
+		return ProjectSummary{}, err
+	}
+	ids = append(ids, done...)
+	if err := s.app.RDB.QueryRowContext(ctx, `SELECT count(*) FROM tasks t
+		WHERE t.project_id = ? AND t.status NOT IN ('done','archived') AND t.due_date < ? AND `+vis,
+		append([]any{id, s.app.Today()}, visArgs...)...).Scan(&out.Late); err != nil {
 		return ProjectSummary{}, err
 	}
 	if out.Tasks, err = s.load(ctx, u, ids, false); err != nil {

@@ -75,7 +75,7 @@ type listData struct {
 // filters.
 func keep(q url.Values, tab store.Tab) string {
 	out := url.Values{"tab": {string(tab)}}
-	for _, k := range []string{"q", "project", "person"} {
+	for _, k := range []string{"q", "project", "person", "view"} {
 		if v := q.Get(k); v != "" && !(k == "person" && tab == store.TabUnowned) {
 			out.Set(k, v)
 		}
@@ -272,7 +272,11 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 		Tab: tab, Search: d.Search, ProjectID: d.ProjectID, AssigneeID: d.PersonID, Status: d.Status,
 		Page: core.PageNumber(r),
 	}
-	if view == "mine" && filter.AssigneeID == 0 {
+	// A member's list starts with what is on them. History, search and filters
+	// cover all they may see, including work they gave to someone else.
+	wide := !u.IsLead() && tab != store.TabMine &&
+		(tab == store.TabAll || tab == store.TabShipped || d.Search != "" || d.Status != "" || d.ProjectID != 0)
+	if view == "mine" && filter.AssigneeID == 0 && !wide {
 		if filter.Tab == store.TabFocus {
 			filter.Tab = store.TabMine
 		} else if filter.Tab != store.TabMine {

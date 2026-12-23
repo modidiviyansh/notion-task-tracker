@@ -105,6 +105,7 @@
 </div>
 
 <form id="bulk-form" class="bulk-bar" method="post" action="/tasks/bulk" data-quick hidden>
+  <button type="submit" hidden></button>{{/* Enter in a field must not press Finish */}}
   <input type="hidden" name="next" value="{{.Here}}">
   <span class="bulk-count" data-bulk-count>0 selected</span>
   <span class="bulk-sep" aria-hidden="true">&middot;</span>

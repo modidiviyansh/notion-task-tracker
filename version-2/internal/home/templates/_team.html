@@ -87,8 +87,9 @@
       <div class="give-menu card">
         <form method="post" action="/tasks/{{.ID}}/set" data-quick>
           <input type="hidden" name="field" value="assignees">
+          <input type="hidden" name="was_assignees" value="">
           <input type="hidden" name="next" value="{{$here}}">
-          {{range $owners}}<button class="give-choice" name="value" value="{{.ID}}">{{.Name}}</button>{{end}}
+          {{range $owners}}<button class="give-choice" name="assignee" value="{{.ID}}">{{.Name}}</button>{{end}}
         </form>
       </div>
     </details>
@@ -100,7 +101,7 @@
 
 <form id="lane-handoff-form" method="post" action="/tasks/0/set" data-quick hidden>
   <input type="hidden" name="field" value="assignees">
-  <input type="hidden" name="value" value="">
+  <input type="hidden" name="was_assignees" value="">
   <input type="hidden" name="next" value="{{$here}}">
 </form>
 

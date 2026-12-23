@@ -70,6 +70,9 @@ func (f *feature) board(w http.ResponseWriter, r *http.Request, u *core.User) {
 		if d.PersonID != 0 {
 			more.Set("person", strconv.FormatInt(d.PersonID, 10))
 		}
+		if u.IsLead() && q.Get("view") == "mine" && d.PersonID == 0 {
+			more.Set("view", "mine")
+		}
 		d.Columns = append(d.Columns, boardColumn{c, editablesWith(c.Tasks, team, d.Here, d.ProjectID == 0, false), "/tasks?" + more.Encode()})
 	}
 

@@ -10,7 +10,17 @@ import (
 	"updesk/internal/core"
 )
 
-const maxTemplateName = 200
+const (
+	maxTemplateName = 200
+	maxTemplateBody = 20_000 // the templates page renders every body
+)
+
+func checkTemplateBody(s string) error {
+	if utf8.RuneCountInString(s) > maxTemplateBody {
+		return InputError("That description is too long for a template.")
+	}
+	return nil
+}
 
 // Template is a reusable task blueprint visible to the whole team.
 type Template struct {
@@ -153,6 +163,9 @@ func (s *Store) CreateTemplate(ctx context.Context, u *core.User, n NewTemplate)
 	if err != nil {
 		return 0, err
 	}
+	if err := checkTemplateBody(body); err != nil {
+		return 0, err
+	}
 	if err := checkPriority(n.Priority); err != nil {
 		return 0, err
 	}
@@ -226,6 +239,9 @@ func (s *Store) SaveAsTemplate(ctx context.Context, u *core.User, taskID int64, 
 		}
 		cleanName, err := checkTemplateName(name)
 		if err != nil {
+			return err
+		}
+		if err := checkTemplateBody(body); err != nil {
 			return err
 		}
 		subs, err := collect(ctx, tx, func(r *sql.Rows, s *string) error { return r.Scan(s) },

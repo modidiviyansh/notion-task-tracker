@@ -59,6 +59,7 @@ type projectData struct {
 	ArchivedCount int
 	ActiveCount   int
 	LateCount     int
+	Shown, Hidden int // open tasks on the page and past its limit
 	PercentDone   int
 	Form          projectFormData
 	Here          string
@@ -141,13 +142,9 @@ func (f *feature) show(w http.ResponseWriter, r *http.Request, u *core.User) {
 func (f *feature) renderProject(w http.ResponseWriter, r *http.Request, u *core.User, summary store.ProjectSummary, form projectFormData) {
 	here := projectPath(summary.Project.ID)
 	var open, done []store.Task
-	lateCount := 0
 	for _, t := range summary.Tasks {
 		if t.Open() {
 			open = append(open, t)
-			if t.Overdue {
-				lateCount++
-			}
 		} else if t.Status == "done" {
 			done = append(done, t)
 		}
@@ -220,7 +217,9 @@ func (f *feature) renderProject(w http.ResponseWriter, r *http.Request, u *core.
 			DoneCount:     doneCount,
 			ArchivedCount: archivedCount,
 			ActiveCount:   activeCount,
-			LateCount:     lateCount,
+			LateCount:     summary.Late,
+			Shown:         len(open),
+			Hidden:        max(0, openCount-len(open)),
 			PercentDone:   pctDone,
 			Form:          form,
 			Here:          here,

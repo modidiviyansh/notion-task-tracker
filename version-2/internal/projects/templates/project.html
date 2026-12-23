@@ -21,6 +21,7 @@
 
 <div class="proj-layout">
   <div class="proj-main">
+    {{if .Hidden}}<p class="hint">Showing the first {{.Shown}} open tasks, most urgent first. {{.Hidden}} more are in the list view.</p>{{end}}
     {{if .Groups}}
       {{range .Groups}}<section class="proj-section">
         <div class="proj-head">

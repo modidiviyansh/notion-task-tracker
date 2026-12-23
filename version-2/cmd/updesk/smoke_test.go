@@ -357,7 +357,7 @@ func (b *browser) crawl(start ...string) map[string]page {
 		if _, ok := seen[path]; ok {
 			continue
 		}
-		if len(seen) > 600 {
+		if len(seen) > 2000 {
 			b.t.Fatalf("%s: the crawl does not end, now at %s", b.who, path)
 		}
 		p := b.get(path)

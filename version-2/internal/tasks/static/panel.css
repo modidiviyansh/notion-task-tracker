@@ -352,6 +352,9 @@
     width: min(440px, 44vw);
     box-shadow: none;
   }
+  body.has-panel .topbar {
+    margin-right: calc(-1 * min(440px, 44vw));
+  }
 }
 
 @media (max-width: 860px) {

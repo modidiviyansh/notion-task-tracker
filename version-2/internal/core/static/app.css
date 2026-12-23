@@ -137,7 +137,7 @@ p { margin: 0 0 .75em; }
 .menu ul a:hover, .menu ul button:hover, .menu ul a[aria-current="page"] { background: var(--surface-2); }
 .menu form { margin: 0; }
 .menu-foot { display: grid; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
-.only-phone { display: none; }
+.menu ul.only-phone { display: none; }
 .theme { display: inline-flex; margin: 0; padding: 3px; gap: 2px; border: 1px solid var(--line); border-radius: 999px; justify-self: start; }
 .theme button { border: 0; background: none; color: var(--muted); font: 500 11px var(--f-mono); padding: 5px 10px; border-radius: 999px; cursor: pointer; }
 .theme button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
@@ -155,7 +155,7 @@ main { padding: 20px clamp(12px, 2.4vw, 24px) 56px; max-width: 1400px; margin: 0
 @media (max-width: 860px) {
   .mainnav, .topbar .searchbtn, .topbar .btn-primary, .me-btn { display: none; }
   .topbar { gap: 8px; }
-  .only-phone { display: block; }
+  .menu ul.only-phone { display: grid; }
   .menu { inset: auto 8px calc(70px + env(safe-area-inset-bottom, 0px)) 8px; width: auto; max-height: 70vh; }
   .menu::backdrop { background: rgba(5, 10, 31, .45); }
   main { padding-top: 14px; padding-bottom: 92px; }

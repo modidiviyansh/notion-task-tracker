@@ -58,6 +58,7 @@
     var main = document.getElementById("main");
     if (!main) return;
     main.querySelectorAll("a[href]").forEach(function (a) {
+      if (a.closest(".trow-parent")) return;
       var u;
       try { u = new URL(a.href, location.href); } catch (err) { return; }
       if (u.origin === location.origin && u.pathname === taskPath) {

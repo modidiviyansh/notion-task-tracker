@@ -363,6 +363,7 @@ body.has-panel .lanes {
     align-items: stretch;
     gap: 12px;
   }
+  .home-head-main { flex: none; }
   .home-head h1 { font-size: 24px; }
   .home-head-actions {
     flex-direction: column;

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -324,10 +325,10 @@ func (s *Store) insertTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 		completed = core.Stamp(now)
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (project_id, parent_id, title, body, status, priority,
-			due_date, completed_at, created_by, updated_by, created_at, updated_at, source, repeat)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			due_date, completed_at, created_by, updated_by, created_at, updated_at, source, repeat, repeat_anchor)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		null(project), null(n.ParentID), n.Title, n.Body, n.Status, n.Priority, null(n.DueDate),
-		null(completed), u.ID, u.ID, core.Stamp(now), core.Stamp(now), n.Source, n.Repeat)
+		null(completed), u.ID, u.ID, core.Stamp(now), core.Stamp(now), n.Source, n.Repeat, dayOfMonth(n.DueDate))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -511,6 +512,9 @@ func (s *Store) BulkUpdate(ctx context.Context, u *core.User, ids []int64, p Bul
 	if len(unique) == 0 {
 		return nil, nil
 	}
+	// Newest first: reopening a repeating task deletes its copy, so a copy that
+	// is also in the batch has to be changed before that.
+	slices.SortFunc(unique, func(a, b int64) int { return cmp.Compare(b, a) })
 	patch := Patch{
 		Owner:     p.Owner,
 		DueDate:   p.DueDate,
@@ -561,12 +565,26 @@ func (s *Store) BulkUndo(ctx context.Context, u *core.User, items []UndoItem) (i
 	err := s.app.Tx(ctx, func(tx *sql.Tx) error {
 		now := s.app.Now()
 		for _, item := range items {
-			undo, alert, err := s.updateTaskTx(ctx, tx, u, now, item.TaskID, item.Patch)
-			if errors.Is(err, ErrChanged) || errors.Is(err, ErrNotFound) {
-				continue
-			}
-			if err != nil {
+			// A savepoint each, so a skipped item leaves nothing half changed.
+			if _, err := tx.ExecContext(ctx, `SAVEPOINT undo_item`); err != nil {
 				return err
+			}
+			undo, alert, err := s.updateTaskTx(ctx, tx, u, now, item.TaskID, item.Patch)
+			var bad InputError
+			skip := errors.Is(err, ErrChanged) || errors.Is(err, ErrNotFound) || errors.As(err, &bad)
+			if err != nil && !skip {
+				return err
+			}
+			if skip {
+				if _, err := tx.ExecContext(ctx, `ROLLBACK TO undo_item`); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `RELEASE undo_item`); err != nil {
+				return err
+			}
+			if skip {
+				continue
 			}
 			if undo != nil {
 				undone++
@@ -590,13 +608,13 @@ func (s *Store) BulkUndo(ctx context.Context, u *core.User, items []UndoItem) (i
 func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now time.Time, id int64, p Patch) (*UndoItem, *urgentAlert, error) {
 	vis, args := Visible(u, "t")
 	var title, body, status, due, completed, reopened, repeat string
-	var priority int
+	var priority, anchor int
 	var project, parent, repeatNext, createdBy int64
 	err := tx.QueryRowContext(ctx, `SELECT t.title, t.body, t.status, t.priority, COALESCE(t.due_date,''),
 			COALESCE(t.completed_at,''), COALESCE(t.project_id,0), COALESCE(t.parent_id,0),
-			COALESCE(t.reopened_from,''), t.repeat, COALESCE(t.repeat_next,0), t.created_by
+			COALESCE(t.reopened_from,''), t.repeat, COALESCE(t.repeat_next,0), t.created_by, t.repeat_anchor
 		FROM tasks t WHERE t.id = ? AND `+vis, append([]any{id}, args...)...).
-		Scan(&title, &body, &status, &priority, &due, &completed, &project, &parent, &reopened, &repeat, &repeatNext, &createdBy)
+		Scan(&title, &body, &status, &priority, &due, &completed, &project, &parent, &reopened, &repeat, &repeatNext, &createdBy, &anchor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrNotFound
 	}
@@ -661,7 +679,8 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 		}
 	}
 	becomingDone := p.Status != nil && *p.Status == "done" && status != "done"
-	reopening := p.Status != nil && *p.Status != "done" && *p.Status != "archived" && (status == "done" || status == "archived")
+	reopening := p.Status != nil && *p.Status != status && (status == "done" || status == "archived") &&
+		((*p.Status != "done" && *p.Status != "archived") || (p.IfStill != nil && status == "done"))
 	if p.Status != nil && *p.Status != status {
 		if err := checkStatus(*p.Status); err != nil {
 			return nil, nil, err
@@ -774,6 +793,7 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 			project:    finalProject,
 			oldProject: project,
 			repeat:     finalRepeat,
+			anchor:     anchor,
 			createdBy:  createdBy,
 			assignees:  finalPeople,
 		})
@@ -783,17 +803,25 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 		finalRepeat = ""
 		set("repeat_next", copyID)
 	} else if reopening && repeatNext != 0 {
-		restored, err := s.reopenRepeatTx(ctx, tx, repeatNext, title, body, priority, due, project, currentAssignees)
-		if err != nil {
-			return nil, nil, err
+		// A task that has since become a subtask cannot repeat: leave the copy
+		// to carry the series.
+		if finalParent == 0 {
+			restored, err := s.reopenRepeatTx(ctx, tx, repeatNext)
+			if err != nil {
+				return nil, nil, err
+			}
+			if restored != "" && p.Repeat == nil {
+				finalRepeat = restored
+			}
 		}
 		set("repeat_next", nil)
-		if restored != "" && p.Repeat == nil {
-			finalRepeat = restored
-		}
 	}
 	if finalRepeat != repeat {
 		set("repeat", finalRepeat)
+	}
+	// Choosing a date (or the repeat itself) chooses the day it aims for.
+	if finalRepeat != "" && ((p.DueDate != nil && *p.DueDate != due) || (p.Repeat != nil && repeat == "")) {
+		set("repeat_anchor", dayOfMonth(finalDue))
 	}
 
 	if len(sets) == 0 && !reassigned {
@@ -801,6 +829,7 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 	}
 	set("updated_by", u.ID)
 	set("updated_at", core.Stamp(now))
+	set("fresh", 0)
 	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, append(values, id)...); err != nil {
 		return nil, nil, err
 	}
@@ -838,13 +867,22 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 
 type repeatSpec struct {
 	title, body, due, repeat string
-	priority                 int
+	priority, anchor         int
 	project, oldProject      int64
 	createdBy                int64
 	assignees                []int64
 }
 
-func nextDueDate(repeat, oldDue, today string) string {
+// dayOfMonth is the day of a YYYY-MM-DD date, or 0.
+func dayOfMonth(date string) int {
+	t, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return 0
+	}
+	return t.Day()
+}
+
+func nextDueDate(repeat, oldDue, today string, anchor int) string {
 	todayT, err := time.Parse(time.DateOnly, today)
 	if err != nil {
 		return ""
@@ -880,7 +918,9 @@ func nextDueDate(repeat, oldDue, today string) string {
 		}
 		return d.Format(time.DateOnly)
 	case "monthly":
-		anchor := base.Day()
+		if anchor == 0 {
+			anchor = base.Day()
+		}
 		for m := 1; ; m++ {
 			last := time.Date(base.Year(), base.Month()+time.Month(m)+1, 0, 0, 0, 0, 0, time.UTC).Day()
 			d := time.Date(base.Year(), base.Month()+time.Month(m), min(anchor, last), 0, 0, 0, 0, time.UTC)
@@ -893,13 +933,17 @@ func nextDueDate(repeat, oldDue, today string) string {
 }
 
 func (s *Store) spawnRepeatTx(ctx context.Context, tx *sql.Tx, u *core.User, now time.Time, origID int64, sp repeatSpec) (int64, error) {
-	due := nextDueDate(sp.repeat, sp.due, core.Day(now))
+	anchor := sp.anchor
+	if anchor == 0 {
+		anchor = dayOfMonth(cmp.Or(sp.due, core.Day(now)))
+	}
+	due := nextDueDate(sp.repeat, sp.due, core.Day(now), anchor)
 	stamp := core.Stamp(now)
 	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (project_id, parent_id, title, body, status, priority,
-			due_date, completed_at, created_by, updated_by, created_at, updated_at, source, repeat)
-		VALUES (?,NULL,?,?,'todo',?,?,NULL,?,?,?,?,'web',?)`,
+			due_date, completed_at, created_by, updated_by, created_at, updated_at, source, repeat, repeat_anchor, fresh)
+		VALUES (?,NULL,?,?,'todo',?,?,NULL,?,?,?,?,'web',?,?,1)`,
 		null(sp.project), sp.title, sp.body, sp.priority, null(due),
-		sp.createdBy, u.ID, stamp, stamp, sp.repeat)
+		sp.createdBy, u.ID, stamp, stamp, sp.repeat, anchor)
 	if err != nil {
 		return 0, err
 	}
@@ -929,8 +973,8 @@ func (s *Store) spawnRepeatTx(ctx context.Context, tx *sql.Tx, u *core.User, now
 			subProj = sp.project
 		}
 		sres, err := tx.ExecContext(ctx, `INSERT INTO tasks (project_id, parent_id, title, body, status, priority,
-				due_date, completed_at, created_by, updated_by, created_at, updated_at, source)
-			VALUES (?,?,?,?,'todo',?,NULL,NULL,?,?,?,?,'web')`,
+				due_date, completed_at, created_by, updated_by, created_at, updated_at, source, fresh)
+			VALUES (?,?,?,?,'todo',?,NULL,NULL,?,?,?,?,'web',1)`,
 			null(subProj), copyID, sub.title, sub.body, sub.priority,
 			sub.createdBy, u.ID, stamp, stamp)
 		if err != nil {
@@ -952,58 +996,28 @@ func (s *Store) spawnRepeatTx(ctx context.Context, tx *sql.Tx, u *core.User, now
 	return copyID, nil
 }
 
-// reopenRepeatTx deletes copyID and returns its repeat rule if copyID is
-// untouched (not edited, no comments, no hours, not done).
-func (s *Store) reopenRepeatTx(ctx context.Context, tx *sql.Tx, copyID int64, origTitle, origBody string, origPriority int, origDue string, origProject int64, origAssignees []int64) (string, error) {
-	var cStatus, cCreatedAt, cUpdatedAt, cRepeat, cTitle, cBody, cDue string
-	var cPriority int
-	var cParent, cProject int64
-	err := tx.QueryRowContext(ctx, `SELECT status, created_at, updated_at, repeat, title, body,
-			COALESCE(due_date,''), priority, COALESCE(parent_id,0), COALESCE(project_id,0)
-		FROM tasks WHERE id = ?`, copyID).
-		Scan(&cStatus, &cCreatedAt, &cUpdatedAt, &cRepeat, &cTitle, &cBody, &cDue, &cPriority, &cParent, &cProject)
-	if errors.Is(err, sql.ErrNoRows) {
+// reopenRepeatTx deletes copyID and returns its repeat rule if nobody has
+// touched the copy: not edited or finished, no comments, hours or links, and no
+// subtask added or changed.
+func (s *Store) reopenRepeatTx(ctx context.Context, tx *sql.Tx, copyID int64) (string, error) {
+	var repeat string
+	err := tx.QueryRowContext(ctx, `SELECT repeat FROM tasks
+		WHERE id = ?1 AND fresh = 1 AND status = 'todo' AND parent_id IS NULL
+		AND NOT EXISTS (SELECT 1 FROM tasks WHERE parent_id = ?1 AND (fresh = 0 OR status <> 'todo'))
+		AND NOT EXISTS (SELECT 1 FROM comments WHERE task_id IN (SELECT id FROM tasks WHERE id = ?1 OR parent_id = ?1))
+		AND NOT EXISTS (SELECT 1 FROM time_entries WHERE task_id IN (SELECT id FROM tasks WHERE id = ?1 OR parent_id = ?1))
+		AND NOT EXISTS (SELECT 1 FROM task_links WHERE task_id IN (SELECT id FROM tasks WHERE id = ?1 OR parent_id = ?1))`,
+		copyID).Scan(&repeat)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && repeat == "") {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
-	}
-	if cStatus != "todo" || cUpdatedAt != cCreatedAt || cParent != 0 || cRepeat == "" {
-		return "", nil
-	}
-	if cTitle != origTitle || cBody != origBody || cPriority != origPriority || cProject != origProject {
-		return "", nil
-	}
-	if createdT, err := time.Parse(time.RFC3339, cCreatedAt); err == nil {
-		if cDue != nextDueDate(cRepeat, origDue, core.Day(createdT)) {
-			return "", nil
-		}
-	}
-	cAssignees, err := collect(ctx, tx, scanID,
-		`SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id`, copyID)
-	if err != nil {
-		return "", err
-	}
-	if !slices.Equal(cAssignees, origAssignees) {
-		return "", nil
-	}
-
-	var touched int
-	if err := tx.QueryRowContext(ctx, `SELECT
-			(SELECT count(*) FROM comments WHERE task_id = ?1 OR task_id IN (SELECT id FROM tasks WHERE parent_id = ?1)) +
-			(SELECT count(*) FROM time_entries WHERE task_id = ?1 OR task_id IN (SELECT id FROM tasks WHERE parent_id = ?1)) +
-			(SELECT count(*) FROM task_links WHERE task_id = ?1 OR task_id IN (SELECT id FROM tasks WHERE parent_id = ?1)) +
-			(SELECT count(*) FROM tasks WHERE parent_id = ?1 AND (status <> 'todo' OR updated_at <> created_at OR created_at <> ?2))`,
-		copyID, cCreatedAt).Scan(&touched); err != nil {
-		return "", err
-	}
-	if touched > 0 {
-		return "", nil
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, copyID); err != nil {
 		return "", err
 	}
-	return cRepeat, nil
+	return repeat, nil
 }
 
 // checkMove guards a change of task id's parent (either end may be 0).

@@ -41,7 +41,7 @@ func TestNextDueDate(t *testing.T) {
 		{"monthly", "2026-03-31", "2026-03-31", "2026-04-30"}, // 31st -> 30th
 		{"monthly", "", "2026-01-15", "2026-02-15"},
 	} {
-		if got := nextDueDate(c.repeat, c.oldDue, c.today); got != c.want {
+		if got := nextDueDate(c.repeat, c.oldDue, c.today, 0); got != c.want {
 			t.Errorf("nextDueDate(%q, %q, %q) = %q, want %q", c.repeat, c.oldDue, c.today, got, c.want)
 		}
 	}
@@ -619,4 +619,15 @@ func TestProjectSummaryVisibilityAndTotals(t *testing.T) {
 		t.Errorf("member summary = %+v", ms)
 	}
 	_ = fmt.Sprint(ls)
+}
+
+// A short month must not move a monthly repeat to an earlier day for good.
+func TestMonthlyRepeatKeepsItsDay(t *testing.T) {
+	due, anchor := "2027-01-31", 31
+	for _, want := range []string{"2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"} {
+		due = nextDueDate("monthly", due, "2027-01-01", anchor)
+		if due != want {
+			t.Fatalf("next monthly date = %s, want %s", due, want)
+		}
+	}
 }

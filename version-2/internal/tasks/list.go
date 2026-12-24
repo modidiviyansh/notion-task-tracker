@@ -43,6 +43,7 @@ type taskGroup struct {
 	Open      int
 	Late      int
 	IsLate    bool
+	Count     int // tasks in the group, not counting ones shown only for their subtasks
 	HasStats  bool
 	Done      int
 	ShowDone  bool // a person's group also says how many are completed
@@ -69,6 +70,7 @@ type listData struct {
 
 	Groups   []taskGroup
 	HasTasks bool
+	HasTree  bool // some row has subtasks to open
 	Pager    core.Pager
 	Calendar *calendar
 
@@ -345,123 +347,136 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 		}
 	}
 
-	var tasks []store.Task
-	var more bool
-	if group != "" {
-		tasks, more, err = f.store.ListGrouped(ctx, u, filter, group)
-	} else {
-		tasks, more, err = f.store.List(ctx, u, filter)
-	}
+	branches, more, err := f.store.ListTree(ctx, u, filter, group)
 	if err != nil {
 		f.fail(w, r, u, err)
 		return
 	}
-	d.HasTasks = len(tasks) > 0
+	d.HasTasks = len(branches) > 0
 	d.Pager = core.NewPager(r, more)
 
-	showProject := group != "project"
-	showShipped := tab == store.TabShipped || tab == store.TabAll // finished rows say when
-	switch group {
-	case "project":
-		d.Groups = groupByProject(tasks, stats, team, d.Here, showShipped)
-	case "due":
-		for _, g := range store.GroupTasks(tasks, f.app.Today()) {
-			d.Groups = append(d.Groups, taskGroup{
-				Name:   g.Name,
-				IsLate: g.Name == "Late",
-				Tasks:  editablesWith(g.Tasks, team, d.Here, showProject, showShipped),
-			})
-		}
-	case "person":
-		people, err := f.store.PersonStats(ctx, u, filter)
-		if err != nil {
+	var people map[int64]store.ProjectCounts
+	if group == "person" {
+		if people, err = f.store.PersonStats(ctx, u, filter); err != nil {
 			f.fail(w, r, u, err)
 			return
 		}
-		d.Groups = groupByPerson(tasks, people, team, d.Here, showProject, showShipped)
-	default:
-		if len(tasks) > 0 {
-			d.Groups = []taskGroup{{Tasks: editablesWith(tasks, team, d.Here, showProject, showShipped)}}
+	}
+
+	rows := rowMaker{
+		team: team, here: d.Here,
+		showProject: group != "project",
+		showShipped: tab == store.TabShipped || tab == store.TabAll, // finished rows say when
+		openTab:     tab == store.TabFocus || tab == store.TabMine,
+		unfold:      d.Search != "",
+	}
+	buckets := map[int]string{}
+	if group == "due" {
+		buckets = dueBuckets(branches, f.app.Today())
+	}
+	for i, b := range branches {
+		name, projectID := "", int64(0)
+		// The group is named by a task that is really in it.
+		member := b.Task
+		if b.Context && len(b.Subtasks) > 0 {
+			member = b.Subtasks[0]
 		}
+		switch group {
+		case "project":
+			name, projectID = member.ProjectName, member.ProjectID
+			if projectID == 0 {
+				name = "No project"
+			}
+		case "person":
+			name = "No owner"
+			if len(member.Assignees) > 0 {
+				name = member.Assignees[0].Name
+			}
+		case "due":
+			name = buckets[i]
+		}
+		if n := len(d.Groups); n == 0 || d.Groups[n-1].Name != name || d.Groups[n-1].ProjectID != projectID {
+			g := taskGroup{Name: name, ProjectID: projectID, IsLate: name == "Late" && group == "due"}
+			switch group {
+			case "project":
+				st := stats[projectID]
+				g.HasStats, g.PctDone, g.Open, g.Late = true, st.PctDone(), st.Open, st.Late
+			case "person":
+				st := people[b.Group]
+				g.HasStats, g.ShowDone, g.Open, g.Done, g.Late = true, true, st.Open, st.Done, st.Late
+			}
+			d.Groups = append(d.Groups, g)
+		}
+		g := &d.Groups[len(d.Groups)-1]
+		family := rows.family(b)
+		g.Tasks = append(g.Tasks, family...)
+		g.Count += len(family)
+		if b.Context {
+			g.Count--
+		}
+		d.HasTree = d.HasTree || family[0].Kids > 0 || family[0].MoreDone > 0
 	}
 
 	f.views.Render(w, r, u, "list.html", core.Page{Title: title, Nav: "tasks", Data: d})
 }
 
-func groupByProject(tasks []store.Task, stats map[int64]store.ProjectCounts, team []core.User, here string, showShipped bool) []taskGroup {
-	var groups []taskGroup
-	var cur []store.Task
-	curPID := int64(-1)
-	flush := func() {
-		if len(cur) == 0 {
-			return
-		}
-		first := cur[0]
-		g := taskGroup{
-			Name:      first.ProjectName,
-			ProjectID: first.ProjectID,
-			HasStats:  true,
-			Tasks:     editablesWith(cur, team, here, false, showShipped),
-		}
-		if g.ProjectID == 0 {
-			g.Name = "No project"
-		}
-		if st, ok := stats[first.ProjectID]; ok {
-			g.PctDone = st.PctDone()
-			g.Open = st.Open
-			g.Late = st.Late
-		}
-		groups = append(groups, g)
-	}
-	for _, t := range tasks {
-		if t.ProjectID != curPID {
-			flush()
-			cur = nil
-			curPID = t.ProjectID
-		}
-		cur = append(cur, t)
-	}
-	flush()
-	return groups
+// rowMaker turns families into the rows of the list.
+type rowMaker struct {
+	team                     []core.User
+	here                     string
+	showProject, showShipped bool
+	openTab                  bool // Open and Mine leave completed subtasks out
+	unfold                   bool // a search shows what it found
 }
 
-func groupByPerson(tasks []store.Task, stats map[int64]store.ProjectCounts, team []core.User, here string, showProject, showShipped bool) []taskGroup {
-	var groups []taskGroup
-	var cur []store.Task
-	curUID := int64(-1)
-	curName := ""
-	flush := func() {
-		if len(cur) == 0 {
-			return
+// family is a main task's row followed by its subtasks' rows.
+func (m rowMaker) family(b store.Branch) []editable {
+	out := editablesWith(append([]store.Task{b.Task}, b.Subtasks...), m.team, m.here, m.showProject, m.showShipped)
+	head := &out[0]
+	head.Context, head.Kids = b.Context, len(b.Subtasks)
+	// Subtasks start folded away, unless they are why the family is listed.
+	head.Unfolded = m.unfold || b.Context
+	if m.openTab {
+		head.MoreDone = b.Task.SubtasksDone
+		for _, t := range b.Subtasks {
+			if t.Status == "done" {
+				head.MoreDone--
+			}
 		}
-		st := stats[curUID]
-		groups = append(groups, taskGroup{
-			Name:     curName,
-			HasStats: true,
-			ShowDone: true,
-			Open:     st.Open,
-			Done:     st.Done,
-			Late:     st.Late,
-			Tasks:    editablesWith(cur, team, here, showProject, showShipped),
-		})
+		head.MoreDone = max(head.MoreDone, 0)
 	}
-	for _, t := range tasks {
-		uid := int64(0)
-		name := "No owner"
-		if len(t.Assignees) > 0 {
-			uid = t.Assignees[0].ID
-			name = t.Assignees[0].Name
-		}
-		if uid != curUID {
-			flush()
-			cur = nil
-			curUID = uid
-			curName = name
-		}
-		cur = append(cur, t)
+	for i := 1; i < len(out); i++ {
+		out[i].Under, out[i].Unfolded = b.Task.ID, head.Unfolded
 	}
-	flush()
-	return groups
+	if last := &out[len(out)-1]; head.MoreDone > 0 {
+		last.Footer, last.FooterOf = head.MoreDone, b.Task.ID
+	}
+	return out
+}
+
+// dueBuckets names the due group of each family, by its earliest due date, so
+// a family stays together.
+func dueBuckets(branches []store.Branch, today string) map[int]string {
+	earliest := make([]store.Task, len(branches))
+	for i, b := range branches {
+		due := ""
+		if !b.Context {
+			due = b.Task.DueDate
+		}
+		for _, t := range b.Subtasks {
+			if t.DueDate != "" && (due == "" || t.DueDate < due) {
+				due = t.DueDate
+			}
+		}
+		earliest[i] = store.Task{ID: int64(i), DueDate: due}
+	}
+	out := map[int]string{}
+	for _, g := range store.GroupTasks(earliest, today) {
+		for _, t := range g.Tasks {
+			out[int(t.ID)] = g.Name
+		}
+	}
+	return out
 }
 
 // Calendar.

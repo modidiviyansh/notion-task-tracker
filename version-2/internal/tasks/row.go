@@ -14,6 +14,15 @@ type editable struct {
 	Owners      []store.Person // the owner picker's choices
 	ShowProject bool           // show #project on the row (when not grouped by project)
 	ShowShipped bool           // show Done date and delivery pill
+
+	// Set in the nested list.
+	Under    int64 // the main task this row sits under, or 0
+	Kids     int   // subtask rows under this one
+	MoreDone int   // completed subtasks this view leaves out
+	Unfolded bool  // subtasks start in view (or, on a subtask, this row does)
+	Context  bool  // a main task shown only to hold its subtasks
+	Footer   int   // completed subtasks to mention after this row
+	FooterOf int64 // the main task they belong to
 }
 
 func editables(tasks []store.Task, team []core.User, here string) []editable {

@@ -95,10 +95,55 @@
     }
   });
 
+  // Subtasks fold away under their task. What was opened or closed is kept for
+  // the tab, so an edit that redraws the list leaves it as it was.
+  var FOLDS = "updesk.folds";
+  function folds() {
+    try { return JSON.parse(sessionStorage.getItem(FOLDS)) || {}; } catch (err) { return {}; }
+  }
+  function setFold(button, open) {
+    var list = button.closest(".task-list");
+    if (!list) return;
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    list.querySelectorAll('[data-under="' + button.getAttribute("data-twist") + '"]').forEach(function (row) {
+      row.classList.toggle("is-folded", !open);
+      var box = row.querySelector(".row-select");
+      if (!open && box) box.checked = false; // nothing out of sight stays selected
+    });
+  }
+  function foldAll(buttons, open) {
+    var saved = folds();
+    buttons.forEach(function (button) {
+      setFold(button, open);
+      saved[button.getAttribute("data-twist")] = open;
+    });
+    try { sessionStorage.setItem(FOLDS, JSON.stringify(saved)); } catch (err) { /* not kept */ }
+    updateBulkBar();
+  }
+  function restoreFolds() {
+    var saved = folds();
+    document.querySelectorAll("[data-twist]").forEach(function (button) {
+      var id = button.getAttribute("data-twist");
+      if (saved.hasOwnProperty(id)) setFold(button, saved[id]);
+    });
+  }
+  document.addEventListener("click", function (e) {
+    if (!e.target || !e.target.closest) return;
+    var twist = e.target.closest("[data-twist]");
+    if (twist) {
+      foldAll([twist], twist.getAttribute("aria-expanded") !== "true");
+      return;
+    }
+    var all = e.target.closest("[data-fold]");
+    if (all) foldAll(document.querySelectorAll("[data-twist]"), all.getAttribute("data-fold") === "open");
+  });
+
   wire();
+  restoreFolds();
   updateBulkBar();
   document.addEventListener("updesk:swap", function () {
     wire();
+    restoreFolds();
     updateBulkBar();
   });
 

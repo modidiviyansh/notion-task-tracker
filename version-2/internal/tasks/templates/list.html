@@ -26,6 +26,11 @@
   </nav>
   {{end}}
 
+  {{if .HasTree}}<span class="fold-all js-only">
+    <button type="button" class="btn btn-sm btn-ghost" data-fold="open">Expand all</button>
+    <button type="button" class="btn btn-sm btn-ghost" data-fold="close">Collapse all</button>
+  </span>{{end}}
+
   <details class="filter-disc">
     <summary class="btn btn-sm btn-ghost">Filter{{if .FilterCount}} <span class="mono">({{.FilterCount}})</span>{{end}}</summary>
     <div class="filter-panel card stack">
@@ -98,9 +103,10 @@
         <span class="spacer"></span>
         {{if .ProjectID}}<a class="task-group-open" href="/projects/{{.ProjectID}}">Open project</a>{{end}}
       {{else}}
-        <span class="task-group-stats{{if .IsLate}} late{{end}}">{{len .Tasks}}</span>
+        <span class="task-group-stats{{if .IsLate}} late{{end}}">{{.Count}}</span>
       {{end}}
     </div>{{end}}
+    <div class="trow-head" aria-hidden="true"><span></span><span></span><span></span><span>Task</span><span>Priority</span><span>Status</span><span>Hours</span><span>Due</span><span>Who</span></div>
     <ul class="task-list">
       {{range .Tasks}}{{template "task-row" .}}{{end}}
     </ul>

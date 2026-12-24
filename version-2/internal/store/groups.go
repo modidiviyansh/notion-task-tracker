@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"updesk/internal/core"
@@ -59,62 +58,12 @@ func tabConditions(s *Store, u *core.User, f Filter, where []string, args []any)
 	return where, args, order, nil
 }
 
-// ListGrouped returns one page of visible tasks ordered for grouping by
-// "project", "due", or "person" (falling back to List's order for anything else),
-// and whether there is a next page.
-func (s *Store) ListGrouped(ctx context.Context, u *core.User, f Filter, groupBy string) ([]Task, bool, error) {
-	if !signedIn(u) {
-		return nil, false, nil
-	}
-	where, args, err := conditions(u, f)
-	if err != nil {
-		return nil, false, err
-	}
-	where, args, order, err := tabConditions(s, u, f, where, args)
-	if err != nil {
-		return nil, false, err
-	}
-
-	// Inside a group, finished work goes last, or newest first on Completed.
-	within := focusOrder
-	switch f.Tab {
-	case TabShipped:
-		within = doneOrder
-	case TabAll:
-		within = `t.status IN ('done','archived'), ` + focusOrder
-	}
-
-	var join string
-	switch groupBy {
-	case "project":
-		join = `LEFT JOIN projects pr ON pr.id = t.project_id`
-		order = `(t.project_id IS NULL), pr.name COLLATE NOCASE, t.project_id, ` + within
-	case "due":
-		order = `(t.due_date IS NULL), t.due_date, t.priority = 0, t.priority, t.id`
-	case "person":
-		join = `LEFT JOIN users fo ON fo.id = ` + firstOwner
-		order = `(fo.id IS NULL), fo.name COLLATE NOCASE, fo.id, ` + within
-	}
-
-	size := perPage(f.PerPage)
-	page := min(max(f.Page, 1), 100000)
-	query := `SELECT t.id FROM tasks t ` + join + ` WHERE ` + strings.Join(where, " AND ") +
-		` ORDER BY ` + order + ` LIMIT ? OFFSET ?`
-	ids, err := collect(ctx, s.app.RDB, scanID, query, append(slices.Clip(args), size+1, (page-1)*size)...)
-	if err != nil {
-		return nil, false, err
-	}
-	more := len(ids) > size
-	tasks, err := s.load(ctx, u, ids[:min(len(ids), size)], f.WithBody)
-	return tasks, more, err
-}
-
 // firstOwner is the owner a task is listed under when grouped by person: the
 // same one load puts first.
 const firstOwner = `(SELECT a.user_id FROM task_assignees a JOIN users u2 ON u2.id = a.user_id
 	WHERE a.task_id = t.id ORDER BY u2.name COLLATE NOCASE, u2.id LIMIT 1)`
 
-// PersonStats returns open, done and late counts for each of ListGrouped's
+// PersonStats returns open, done and late counts for each of ListTree's
 // "person" groups (0 for no owner). It filters as ProjectStats does.
 func (s *Store) PersonStats(ctx context.Context, u *core.User, f Filter) (map[int64]ProjectCounts, error) {
 	out := map[int64]ProjectCounts{}

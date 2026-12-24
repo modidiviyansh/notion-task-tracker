@@ -15,11 +15,21 @@
   <button class="tick" aria-pressed="{{if eq .Status "done"}}true{{else}}false{{end}}" name="value" value="{{if eq .Status "done"}}todo{{else}}done{{end}}" aria-label="{{if eq .Status "done"}}Reopen{{else}}Mark done{{end}}: {{.Title}}" title="{{if eq .Status "done"}}Reopen{{else}}Mark done{{end}}"></button>
 </form>{{end}}{{end}}
 
-{{define "task-row"}}<li class="trow{{if not .Open}} is-done{{end}}">
-  <input type="checkbox" class="row-select" name="ids" value="{{.ID}}" form="bulk-form" data-no-autosubmit aria-label="Select {{.Key}}: {{.Title}}">
+{{define "task-row"}}<li class="trow{{if not .Open}} is-done{{end}}{{if .Under}} is-child{{if not .Unfolded}} is-folded{{end}}{{end}}{{if .Context}} is-context{{end}}"{{if .Under}} data-under="{{.Under}}"{{end}}>
+  {{if .Context}}<span class="c-select"></span>{{else}}<input type="checkbox" class="row-select" name="ids" value="{{.ID}}" form="bulk-form" data-no-autosubmit aria-label="Select {{.Key}}: {{.Title}}">{{end}}
+  <span class="c-twist">{{if or .Kids .MoreDone}}<button type="button" class="twist js-only" data-twist="{{.ID}}" aria-expanded="{{if .Unfolded}}true{{else}}false{{end}}" aria-label="Subtasks of {{.Key}}"></button>{{end}}</span>
   <span class="c-tick">{{template "task-tick" .}}</span>
-  <details class="inline-pop inline-pri">
-    <summary aria-label="Priority of {{.Key}}" title="{{if .Priority}}{{priority .Priority}}{{else}}Set priority{{end}}">{{if eq .Priority 1}}<span class="dot-urgent" aria-hidden="true"></span>{{else if .Priority}}<span class="pri-tag p{{.Priority}}">{{priority .Priority}}</span>{{else}}<span class="pri-ghost" aria-hidden="true">&middot;</span>{{end}}</summary>
+  <div class="trow-title-wrap">
+    <a class="trow-title" href="/tasks/{{.ID}}">{{.Title}}</a>
+    {{if .Subtasks}}<span class="row-meta mono" title="Subtasks done">{{.SubtasksDone}}/{{.Subtasks}}</span>{{end}}
+    {{if and .ParentID (not .Under)}}<span class="trow-parent">in {{if .ParentVisible}}<a href="/tasks/{{.ParentID}}">{{taskkey .ParentID}} {{.ParentTitle}}</a>{{else}}{{taskkey .ParentID}} {{.ParentTitle}}{{end}}</span>{{end}}
+    {{if .Repeat}}<span class="row-meta mono" title="Repeats {{.Repeat}}">&#8635; {{.Repeat}}</span>{{end}}
+    {{if and .ShowProject .ProjectName (not .Under)}}<span class="row-meta muted">#{{.ProjectSlug}}</span>{{end}}
+    {{if and .ShowShipped .CompletedAt}}<span class="row-meta mono muted">Done {{date .CompletedAt}}</span>{{if .Delivery}}<span class="pill {{deliveryclass .Task}}">{{.Delivery}}</span>{{end}}{{end}}
+  </div>
+  <span class="c-fields">
+  <details class="inline-pop inline-pri{{if not .Priority}} is-empty{{end}}">
+    <summary aria-label="Priority of {{.Key}}" title="{{if .Priority}}{{priority .Priority}}{{else}}Set priority{{end}}">{{if .Priority}}{{if eq .Priority 1}}<span class="dot-urgent" aria-hidden="true"></span>{{end}}<span class="pri-tag p{{.Priority}}">{{priority .Priority}}</span>{{else}}<span class="dash">&mdash;</span>{{end}}</summary>
     <div class="inline-card inline-left">
       <form method="post" action="/tasks/{{.ID}}/set" data-quick>
         <input type="hidden" name="field" value="priority">
@@ -29,17 +39,8 @@
       </form>
     </div>
   </details>
-  <div class="trow-title-wrap">
-    <a class="trow-title" href="/tasks/{{.ID}}">{{.Title}}</a>
-    {{if .ParentID}}<span class="trow-parent">in {{if .ParentVisible}}<a href="/tasks/{{.ParentID}}">{{taskkey .ParentID}} {{.ParentTitle}}</a>{{else}}{{taskkey .ParentID}} {{.ParentTitle}}{{end}}</span>{{end}}
-  </div>
-  {{if .Expected}}<span class="row-meta">{{template "effort" .}}</span>{{end}}
-  {{if .Repeat}}<span class="row-meta mono" title="Repeats {{.Repeat}}">&#8635; {{.Repeat}}</span>{{end}}
-  {{if .Subtasks}}<span class="row-meta mono" title="Subtasks done">{{.SubtasksDone}}/{{.Subtasks}}</span>{{end}}
-  {{if and .ShowProject .ProjectName}}<span class="row-meta muted">#{{.ProjectSlug}}</span>{{end}}
-  {{if and .ShowShipped .CompletedAt}}<span class="row-meta mono muted">Done {{date .CompletedAt}}</span>{{if .Delivery}}<span class="pill {{deliveryclass .Task}}">{{.Delivery}}</span>{{end}}{{end}}
   <details class="inline-pop inline-status">
-    <summary aria-label="Status of {{.Key}}" title="Status: {{status .Status}}">{{if and (ne .Status "todo") (ne .Status "done")}}<span class="pill st-{{.Status}}">{{status .Status}}</span>{{else}}<span class="status-ghost">{{status .Status}}</span>{{end}}</summary>
+    <summary aria-label="Status of {{.Key}}" title="Status: {{status .Status}}">{{if and (ne .Status "todo") (ne .Status "done")}}<span class="pill st-{{.Status}}">{{status .Status}}</span>{{else}}<span class="status-text">{{status .Status}}</span>{{end}}</summary>
     <div class="inline-card">
       <form method="post" action="/tasks/{{.ID}}/status" data-quick>
         <input type="hidden" name="next" value="{{.Here}}">
@@ -48,8 +49,9 @@
       </form>
     </div>
   </details>
-  <details class="inline-pop inline-due">
-    <summary aria-label="Due date of {{.Key}}" title="Change due date">{{if .Overdue}}<span class="late">{{late .DaysLate}}</span>{{else if .DueDate}}<span class="due-text">{{duelabel .DueDate}}</span>{{else}}<span class="due-ghost">Due</span>{{end}}</summary>
+  <span class="c-hours{{if and (not .Expected) (not .Minutes)}} is-empty{{end}}">{{if .Expected}}{{template "effort" .}}{{if and .OwnExpected (gt .SubtasksExpected .OwnExpected)}} <span class="split-over" title="Subtasks add up to {{duration .SubtasksExpected}}, more than the {{duration .OwnExpected}} estimate">&#9888;<span class="sr-only">Subtasks add up to more than the estimate</span></span>{{end}}{{else if .Minutes}}<span class="mono">{{duration .Minutes}} logged</span>{{else}}<span class="dash">&mdash;</span>{{end}}</span>
+  <details class="inline-pop inline-due{{if not .DueDate}} is-empty{{end}}">
+    <summary aria-label="Due date of {{.Key}}" title="Change due date">{{if .Overdue}}<span class="late">{{late .DaysLate}}</span>{{else if .DueDate}}<span class="due-text">{{duelabel .DueDate}}</span>{{else}}<span class="dash">&mdash;</span>{{end}}</summary>
     <div class="inline-card">
       <form method="post" action="/tasks/{{.ID}}/set" data-quick>
         <input type="hidden" name="field" value="due">
@@ -71,7 +73,10 @@
       </form>
     </div>
   </details>{{end}}
-</li>{{end}}
+  </span>
+</li>{{if .Footer}}<li class="trow trow-more is-child{{if not .Unfolded}} is-folded{{end}}" data-under="{{.FooterOf}}">
+  <span></span><span class="c-twist"></span><span></span><div class="trow-title-wrap"><a href="/tasks/{{.FooterOf}}#subtasks">{{.Footer}} completed {{if eq .Footer 1}}subtask{{else}}subtasks{{end}}</a></div>
+</li>{{end}}{{end}}
 
 {{/* A posted form (all but "anyway") as hidden fields, to ask first and send again. */}}
 {{define "send-again"}}{{range $name, $values := .}}{{if ne $name "anyway"}}{{range $values}}<input type="hidden" name="{{$name}}" value="{{.}}">
@@ -89,7 +94,7 @@
 {{range .Problems}}<p class="hint"><span class="pill pill-warn">Check</span> {{.}}</p>{{end}}
 {{end}}
 
-{{define "effort-summary"}}{{$lead := .User.IsLead}}{{with .Task}}{{if .Expected}}<span class="mono">{{duration .Expected}}</span>{{if not .OwnExpected}} <span class="muted">from subtasks</span>{{else if and .SubtasksExpected (ne .SubtasksExpected .OwnExpected)}} <span class="muted">(subtasks: {{duration .SubtasksExpected}})</span>{{end}} <span class="muted">&middot; {{if not $lead}}you {{end}}logged {{duration .Minutes}}</span>{{if .Over}} <span class="pill pill-bad">{{duration (sub .Minutes .Expected)}} over</span>{{end}}{{else}}<span class="muted">Not set</span>{{end}}{{end}}{{end}}
+{{define "effort-summary"}}{{$lead := .User.IsLead}}{{with .Task}}{{if .Expected}}<span class="mono">{{duration .Expected}}</span>{{if not .OwnExpected}} <span class="muted">from subtasks</span>{{else if and .SubtasksExpected (ne .SubtasksExpected .OwnExpected)}} <span class="muted">(subtasks: {{duration .SubtasksExpected}})</span>{{end}} <span class="muted">&middot; {{if not $lead}}you {{end}}logged {{duration .Minutes}}</span>{{if .Over}} <span class="pill pill-bad">{{duration (sub .Minutes .Expected)}} over</span>{{end}}{{if and .OwnExpected (gt .SubtasksExpected .OwnExpected)}} <span class="pill pill-warn">subtasks are {{duration (sub .SubtasksExpected .OwnExpected)}} over</span>{{end}}{{else}}<span class="muted">Not set</span>{{end}}{{end}}{{end}}
 
 {{define "comment-list"}}{{$id := .Task.ID}}
 {{if .Kinds}}<fieldset class="kind-picker kind-filter">

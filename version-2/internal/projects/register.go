@@ -33,13 +33,12 @@ func Register(app *core.App) {
 
 	f := &feature{app: app, store: store.New(app)}
 	f.views = app.ViewsFunc(files, template.FuncMap{
-		"late": lateLabel,
 		"dueText": func(t store.Task) string {
 			if !t.Open() && t.CompletedAt != "" {
 				return core.FormatDate(t.CompletedAt, app.Now())
 			}
 			if t.Overdue {
-				return lateLabel(t.DaysLate)
+				return core.LateLabel(t.DaysLate)
 			}
 			if t.DueDate == "" {
 				return ""
@@ -98,11 +97,4 @@ func returnTo(r *http.Request, fallback string) string {
 		return core.SafeNext(next)
 	}
 	return fallback
-}
-
-func lateLabel(days int) string {
-	if days == 1 {
-		return "1 day late"
-	}
-	return strconv.Itoa(days) + " days late"
 }

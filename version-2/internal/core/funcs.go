@@ -224,6 +224,27 @@ func stringOf(v any) string {
 	return ""
 }
 
+// LateLabel says how far past its due date something is.
+func LateLabel(days int) string {
+	if days == 1 {
+		return "1 day late"
+	}
+	return strconv.Itoa(days) + " days late"
+}
+
+// deliveryClass colours a task's delivery pill.
+func deliveryClass(daysLate int, delivery string) string {
+	switch {
+	case daysLate > 0:
+		return "pill-bad"
+	case delivery == "On time":
+		return "pill-ok"
+	case delivery == "On track":
+		return "pill-info"
+	}
+	return ""
+}
+
 func (a *App) funcs() template.FuncMap {
 	return template.FuncMap{
 		"date": func(v any) string { return FormatDate(stringOf(v), a.Now()) },
@@ -234,21 +255,33 @@ func (a *App) funcs() template.FuncMap {
 			}
 			return FormatDate(Stamp(t), a.Now()) + ", " + t.Format("15:04")
 		},
-		"today":        a.Today,
-		"commentkinds": func() []string { return CommentKinds },
-		"commentkind":  func(v any) string { return CommentKindLabel(stringOf(v)) },
-		"status":       func(v any) string { return StatusLabel(stringOf(v)) },
-		"statuses":     func() []string { return Statuses },
-		"priority":     func(v any) string { return PriorityLabel(intOf(v)) },
-		"priorities":   func() []int { return Priorities },
-		"initials":     func(v any) string { return Initials(stringOf(v)) },
-		"tone":         func(v any) string { return tone(stringOf(v)) },
-		"taskkey":      func(v any) string { return Key(int64(intOf(v))) },
-		"duration":     func(v any) string { return FormatMinutes(intOf(v)) },
-		"markdown":     func(v any) template.HTML { return a.Markdown(stringOf(v)) },
-		"asset":        a.assetURL,
-		"add":          func(x, y any) int { return intOf(x) + intOf(y) },
-		"sub":          func(x, y any) int { return intOf(x) - intOf(y) },
+		"today": a.Today,
+		"late":  LateLabel,
+		"duelabel": func(v any) string {
+			switch day := stringOf(v); day {
+			case "":
+				return ""
+			case a.Today():
+				return "Today"
+			default:
+				return FormatDate(day, a.Now())
+			}
+		},
+		"deliveryclass": deliveryClass,
+		"commentkinds":  func() []string { return CommentKinds },
+		"commentkind":   func(v any) string { return CommentKindLabel(stringOf(v)) },
+		"status":        func(v any) string { return StatusLabel(stringOf(v)) },
+		"statuses":      func() []string { return Statuses },
+		"priority":      func(v any) string { return PriorityLabel(intOf(v)) },
+		"priorities":    func() []int { return Priorities },
+		"initials":      func(v any) string { return Initials(stringOf(v)) },
+		"tone":          func(v any) string { return tone(stringOf(v)) },
+		"taskkey":       func(v any) string { return Key(int64(intOf(v))) },
+		"duration":      func(v any) string { return FormatMinutes(intOf(v)) },
+		"markdown":      func(v any) template.HTML { return a.Markdown(stringOf(v)) },
+		"asset":         a.assetURL,
+		"add":           func(x, y any) int { return intOf(x) + intOf(y) },
+		"sub":           func(x, y any) int { return intOf(x) - intOf(y) },
 		// pct is part of total as a whole percentage, for CSS bar widths.
 		"pct": func(part, total any) int {
 			p, t := intOf(part), intOf(total)

@@ -106,7 +106,7 @@
         <span class="task-group-stats{{if .IsLate}} late{{end}}">{{.Count}}</span>
       {{end}}
     </div>{{end}}
-    <div class="trow-head" aria-hidden="true"><span></span><span></span><span></span><span>Task</span><span>Priority</span><span>Status</span><span>Hours</span><span>Due</span><span>Who</span></div>
+    {{template "trow-head"}}
     <ul class="task-list">
       {{range .Tasks}}{{template "task-row" .}}{{end}}
     </ul>

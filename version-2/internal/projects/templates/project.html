@@ -1,4 +1,6 @@
 {{define "head"}}<link rel="stylesheet" href="{{asset "projects/projects.css"}}">
+<link rel="stylesheet" href="{{asset "tasks/tasks.css"}}">
+<script src="{{asset "tasks/tasks.js"}}" defer></script>
 <script src="{{asset "projects/projects.js"}}" defer></script>{{end}}
 
 {{define "content"}}
@@ -20,16 +22,21 @@
 </header>
 
 <div class="proj-layout">
-  <div class="proj-main">
-    {{if .Hidden}}<p class="hint">Showing the first {{.Shown}} open tasks, most urgent first. {{.Hidden}} more are in the list view.</p>{{end}}
+  <div class="proj-main task-groups">
+    {{if .HasTree}}<div class="fold-all js-only">
+      <button type="button" class="btn btn-sm btn-ghost" data-fold="open">Expand all</button>
+      <button type="button" class="btn btn-sm btn-ghost" data-fold="close">Collapse all</button>
+    </div>{{end}}
+    {{if .Hidden}}<p class="hint">Showing the first {{.Shown}} open tasks. {{.Hidden}} more are in the list view.</p>{{end}}
     {{if .Groups}}
-      {{range .Groups}}<section class="proj-section">
-        <div class="proj-head">
-          <h2 class="proj-name{{if .Late}} late{{end}}">{{.Name}}</h2>
-          <span class="mono muted">{{.Count}}</span>
+      {{range .Groups}}<section class="task-group">
+        <div class="task-group-head">
+          <h2{{if .Late}} class="late"{{end}}>{{.Name}}</h2>
+          <span class="task-group-stats">{{.Count}}</span>
         </div>
-        <ul class="proj-rows">
-          {{range .Rows}}{{template "project-task-row" .}}{{end}}
+        {{template "trow-head"}}
+        <ul class="task-list">
+          {{range .Rows}}{{template "task-row" .}}{{end}}
         </ul>
       </section>{{end}}
     {{else}}
@@ -37,14 +44,15 @@
     {{end}}
 
     {{if .RecentDone}}
-    <section class="proj-section">
-      <div class="proj-head">
-        <h2 class="proj-name">Recently finished</h2>
+    <section class="task-group">
+      <div class="task-group-head">
+        <h2>Recently finished</h2>
         <span class="spacer"></span>
-        <a class="proj-open" href="/tasks?tab=shipped&project={{.Summary.Project.ID}}">All shipped</a>
+        <a class="task-group-open" href="/tasks?tab=shipped&project={{.Summary.Project.ID}}">All completed</a>
       </div>
-      <ul class="proj-rows">
-        {{range .RecentDone}}{{template "project-task-row" .}}{{end}}
+      {{template "trow-head"}}
+      <ul class="task-list">
+        {{range .RecentDone}}{{template "task-row" .}}{{end}}
       </ul>
       {{if .HasMoreDone}}<div class="proj-more"><a href="/tasks?tab=shipped&project={{.Summary.Project.ID}}">View all finished tasks</a></div>{{end}}
     </section>

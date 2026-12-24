@@ -3,16 +3,16 @@ package projects
 import (
 	"errors"
 	"net/http"
-	"slices"
-	"strings"
 
 	"updesk/internal/core"
 	"updesk/internal/store"
+	"updesk/internal/tasks"
 )
 
 const (
 	previewTasksPerProject = 5
 	maxRecentDone          = 8
+	maxOpen                = 500 // families on a project page
 )
 
 type projectCard struct {
@@ -45,15 +45,16 @@ type taskRowData struct {
 type taskGroupData struct {
 	Name  string
 	Late  bool
-	Rows  []taskRowData
-	Count int
+	Rows  []tasks.Row
+	Count int // tasks, not counting ones shown only for their subtasks
 }
 
 type projectData struct {
 	Summary       store.ProjectSummary
 	Groups        []taskGroupData
-	RecentDone    []taskRowData
+	RecentDone    []tasks.Row
 	HasMoreDone   bool
+	HasTree       bool // some row has subtasks to open
 	OpenCount     int
 	DoneCount     int
 	ArchivedCount int
@@ -141,48 +142,46 @@ func (f *feature) show(w http.ResponseWriter, r *http.Request, u *core.User) {
 
 func (f *feature) renderProject(w http.ResponseWriter, r *http.Request, u *core.User, summary store.ProjectSummary, form projectFormData) {
 	here := projectPath(summary.Project.ID)
-	var open, done []store.Task
-	for _, t := range summary.Tasks {
-		if t.Open() {
-			open = append(open, t)
-		} else if t.Status == "done" {
-			done = append(done, t)
-		}
+	ctx := r.Context()
+	team, err := f.store.ActiveUsers(ctx)
+	if err != nil {
+		f.fail(w, r, u, err)
+		return
+	}
+	// The same families as UpProjects, narrowed to this project.
+	open, _, err := f.store.ListTree(ctx, u, store.Filter{Tab: store.TabFocus, ProjectID: summary.Project.ID, PerPage: maxOpen}, "due")
+	if err != nil {
+		f.fail(w, r, u, err)
+		return
+	}
+	done, hasMoreDone, err := f.store.ListTree(ctx, u, store.Filter{Tab: store.TabShipped, Status: "done", ProjectID: summary.Project.ID, PerPage: maxRecentDone}, "")
+	if err != nil {
+		f.fail(w, r, u, err)
+		return
 	}
 
-	slices.SortStableFunc(done, func(a, b store.Task) int {
-		if c := strings.Compare(b.CompletedAt, a.CompletedAt); c != 0 {
-			return c
+	var groups []taskGroupData
+	shown, hasTree := 0, false
+	buckets := tasks.DueBuckets(open, f.app.Today())
+	for i, b := range open {
+		if n := len(groups); n == 0 || groups[n-1].Name != buckets[i] {
+			groups = append(groups, taskGroupData{Name: buckets[i], Late: buckets[i] == "Late"})
 		}
-		if b.ID > a.ID {
-			return 1
+		g := &groups[len(groups)-1]
+		rows := tasks.FamilyRows(b, team, here, true)
+		n := len(rows)
+		if b.Context {
+			n--
 		}
-		if b.ID < a.ID {
-			return -1
-		}
-		return 0
-	})
-	hasMoreDone := len(done) > maxRecentDone
-	done = done[:min(len(done), maxRecentDone)]
-
-	rawGroups := store.GroupTasks(open, f.app.Today())
-	groups := make([]taskGroupData, len(rawGroups))
-	for i, g := range rawGroups {
-		rows := make([]taskRowData, len(g.Tasks))
-		for j, t := range g.Tasks {
-			rows[j] = taskRowData{Task: t, Here: here}
-		}
-		groups[i] = taskGroupData{
-			Name:  g.Name,
-			Late:  g.Name == "Late",
-			Rows:  rows,
-			Count: len(rows),
-		}
+		g.Rows, g.Count, shown = append(g.Rows, rows...), g.Count+n, shown+n
+		hasTree = hasTree || rows[0].Kids > 0 || rows[0].MoreDone > 0
 	}
 
-	recentRows := make([]taskRowData, len(done))
-	for i, t := range done {
-		recentRows[i] = taskRowData{Task: t, Here: here}
+	var recentRows []tasks.Row
+	for _, b := range done {
+		rows := tasks.FamilyRows(b, team, here, false)
+		recentRows = append(recentRows, rows...)
+		hasTree = hasTree || rows[0].Kids > 0
 	}
 
 	openCount := summary.ByStatus["backlog"] + summary.ByStatus["todo"] + summary.ByStatus["doing"] + summary.ByStatus["review"]
@@ -213,13 +212,14 @@ func (f *feature) renderProject(w http.ResponseWriter, r *http.Request, u *core.
 			Groups:        groups,
 			RecentDone:    recentRows,
 			HasMoreDone:   hasMoreDone,
+			HasTree:       hasTree,
 			OpenCount:     openCount,
 			DoneCount:     doneCount,
 			ArchivedCount: archivedCount,
 			ActiveCount:   activeCount,
 			LateCount:     summary.Late,
-			Shown:         len(open),
-			Hidden:        max(0, openCount-len(open)),
+			Shown:         shown,
+			Hidden:        max(0, openCount-shown),
 			PercentDone:   pctDone,
 			Form:          form,
 			Here:          here,

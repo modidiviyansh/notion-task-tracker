@@ -69,7 +69,6 @@ func Register(app *core.App) {
 	app.Static("tasks", static)
 	f := &feature{app: app, store: store.New(app)}
 	f.views = app.ViewsFunc(templateFiles, template.FuncMap{
-		"late": lateLabel,
 		"weekday": func(day string) string {
 			t, err := core.ParseDay(day)
 			if err != nil {
@@ -77,18 +76,8 @@ func Register(app *core.App) {
 			}
 			return t.Format("Mon ") + core.FormatDate(day, app.Now())
 		},
-		"duelabel": func(day string) string {
-			if day == "" {
-				return ""
-			}
-			if day == app.Today() {
-				return "Today"
-			}
-			return core.FormatDate(day, app.Now())
-		},
-		"deliveryclass": deliveryClass,
-		"repeats":       func() []string { return core.Repeats },
-		"repeatlabel":   core.RepeatLabel,
+		"repeats":     func() []string { return core.Repeats },
+		"repeatlabel": core.RepeatLabel,
 	}, "templates/*.html")
 
 	app.Page("GET /tasks", f.list)
@@ -248,23 +237,4 @@ func (f *feature) takeBulkUndo(userID int64, tok string) ([]store.UndoItem, bool
 		f.bulkOrder = slices.Delete(f.bulkOrder, idx, idx+1)
 	}
 	return e.items, true
-}
-
-func lateLabel(days int) string {
-	if days == 1 {
-		return "1 day late"
-	}
-	return strconv.Itoa(days) + " days late"
-}
-
-func deliveryClass(t store.Task) string {
-	switch {
-	case t.DaysLate > 0:
-		return "pill-bad"
-	case t.Delivery == "On time":
-		return "pill-ok"
-	case t.Delivery == "On track":
-		return "pill-info"
-	}
-	return ""
 }

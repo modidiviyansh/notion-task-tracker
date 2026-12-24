@@ -66,7 +66,7 @@ func (a *App) Views(fsys fs.FS, patterns ...string) *Views {
 func (a *App) ViewsFunc(fsys fs.FS, funcs template.FuncMap, patterns ...string) *Views {
 	all := a.funcs()
 	maps.Copy(all, funcs)
-	base := template.Must(template.New("base").Funcs(all).ParseFS(coreFiles, "templates/layout.html"))
+	base := template.Must(template.New("base").Funcs(all).ParseFS(coreFiles, "templates/layout.html", "templates/rows.html"))
 	var pages []string
 	for _, p := range patterns {
 		names, err := fs.Glob(fsys, p)

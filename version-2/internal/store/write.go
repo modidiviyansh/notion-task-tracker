@@ -181,6 +181,12 @@ func checkParent(ctx context.Context, tx *sql.Tx, u *core.User, id int64) (proje
 	return project, err
 }
 
+// projectOf is a task's project, 0 for none.
+func projectOf(ctx context.Context, tx *sql.Tx, id int64) (project int64, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(project_id,0) FROM tasks WHERE id = ?`, id).Scan(&project)
+	return project, err
+}
+
 // tidy removes repeats and nonsense from a list of user ids.
 func tidy(ids []int64) []int64 {
 	out := slices.Clone(ids)
@@ -733,19 +739,44 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 		set("expected_minutes", *p.Expected)
 		finalExpected = *p.Expected
 	}
-	if p.ProjectID != nil && *p.ProjectID != project {
-		if err := checkProject(ctx, tx, *p.ProjectID); err != nil {
-			return nil, nil, err
-		}
-		set("project_id", null(*p.ProjectID))
-		finalProject = *p.ProjectID
-	}
 	if p.ParentID != nil && *p.ParentID != parent {
 		if err := checkMove(ctx, tx, u, id, parent, *p.ParentID); err != nil {
 			return nil, nil, err
 		}
 		set("parent_id", null(*p.ParentID))
 		finalParent = *p.ParentID
+	}
+	if p.ProjectID != nil {
+		finalProject = *p.ProjectID
+	}
+	// A subtask without a project of its own is in its parent's: when "Same as
+	// the parent" (0) is chosen, and when a task moves under a new parent.
+	moved := finalParent != parent && p.ProjectID == nil
+	if finalParent != 0 && (moved || p.ProjectID != nil && finalProject == 0) {
+		theirs, err := projectOf(ctx, tx, finalParent)
+		if err != nil {
+			return nil, nil, err
+		}
+		follows := !moved || project == 0
+		if !follows && parent != 0 {
+			before, err := projectOf(ctx, tx, parent)
+			if err != nil {
+				return nil, nil, err
+			}
+			follows = project == before
+		}
+		if follows {
+			finalProject = theirs
+		}
+	}
+	if finalProject != project {
+		// An inherited project may be archived; a chosen one may not.
+		if p.ProjectID != nil && *p.ProjectID != 0 {
+			if err := checkProject(ctx, tx, finalProject); err != nil {
+				return nil, nil, err
+			}
+		}
+		set("project_id", null(finalProject))
 	}
 	if p.Repeat != nil {
 		if err := checkRepeat(*p.Repeat); err != nil {
@@ -855,6 +886,14 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ?`, append(values, id)...); err != nil {
 		return nil, nil, err
 	}
+	// Subtasks move with their parent, except those filed somewhere else.
+	if finalProject != project && finalParent == 0 {
+		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET project_id = ?, updated_by = ?, updated_at = ?
+			WHERE parent_id = ? AND COALESCE(project_id,0) IN (0, ?)`,
+			null(finalProject), u.ID, core.Stamp(now), id, project); err != nil {
+			return nil, nil, err
+		}
+	}
 	var alert *urgentAlert
 	if len(added) > 0 && finalPriority == 1 {
 		owners, err := userNames(ctx, tx, finalPeople)
@@ -880,9 +919,9 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 		undo.Patch.Expected = new(expected)
 		undo.Patch.IfStill.Expected = new(*p.Expected)
 	}
-	if p.ProjectID != nil && *p.ProjectID != project {
+	if p.ProjectID != nil && finalProject != project {
 		undo.Patch.ProjectID = new(project)
-		undo.Patch.IfStill.ProjectID = new(*p.ProjectID)
+		undo.Patch.IfStill.ProjectID = new(finalProject)
 	}
 	if p.Owner != nil && reassigned {
 		undo.Patch.Owner = new(oldOwner)

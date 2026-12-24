@@ -6,7 +6,7 @@
   <div>
     <p class="kicker">UpProjects</p>
     <h1>{{.Info.Lead}}<em>{{.Info.Accent}}</em></h1>
-    <p>{{if .RunningProjects}}{{.RunningProjects}} running &middot; {{end}}{{if eq .TotalOpen 1}}1 open task{{else}}{{.TotalOpen}} open tasks{{end}}</p>
+    <p>{{if .RunningProjects}}{{.RunningProjects}} running &middot; {{end}}{{if eq .TotalOpen 1}}1 open task{{else}}{{.TotalOpen}} open tasks{{end}}{{if .TotalDone}} &middot; {{.TotalDone}} completed{{end}}</p>
   </div>
   <div class="row">
     <nav class="seg" aria-label="Views">
@@ -17,6 +17,9 @@
 </header>
 
 <div class="list-toolbar">
+  <nav class="seg seg-sm" aria-label="Status">
+    {{range .States}}<a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+  </nav>
   {{if not .Calendar}}
   <nav class="seg seg-sm" aria-label="Group by">
     {{range .GroupLinks}}<a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
@@ -91,7 +94,7 @@
       <h2>{{.Name}}</h2>
       {{if .HasStats}}
         {{if .ProjectID}}<span class="progress" aria-label="{{.PctDone}}% done"><span style="width:{{.PctDone}}%"></span></span>{{end}}
-        <span class="task-group-stats">{{if .ProjectID}}{{.PctDone}}% done &middot; {{end}}{{.Open}} open &middot; {{if .Late}}<span class="late">{{.Late}} late</span>{{else}}0 late{{end}}</span>
+        <span class="task-group-stats">{{if .ProjectID}}{{.PctDone}}% done &middot; {{end}}{{.Open}} open &middot; {{if .ShowDone}}{{.Done}} completed &middot; {{end}}{{if .Late}}<span class="late">{{.Late}} late</span>{{else}}0 late{{end}}</span>
         <span class="spacer"></span>
         {{if .ProjectID}}<a class="task-group-open" href="/projects/{{.ProjectID}}">Open project</a>{{end}}
       {{else}}

@@ -161,6 +161,10 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 		if err = apply(store.Patch{ProjectID: &n}, store.Patch{ProjectID: &made}); err != nil {
 			break
 		}
+		// A subtask set to "Same as the parent" lands in the parent's project.
+		if after, gErr := f.store.Get(ctx, u, id); gErr == nil {
+			n, value = after.ProjectID, strconv.FormatInt(after.ProjectID, 10)
+		}
 		message = key + " has no project now."
 		if n != 0 {
 			if p, pErr := f.store.ProjectByID(ctx, n); pErr == nil {

@@ -79,6 +79,10 @@ func (s *Store) Import(ctx context.Context, u *core.User, rows []ImportTask, app
 				return err
 			} else if n == 0 {
 				res.Unlinked = append(res.Unlinked, row.ExternalID)
+			} else if _, err := tx.ExecContext(ctx, `UPDATE tasks SET project_id =
+					(SELECT p.project_id FROM tasks p WHERE p.id = tasks.parent_id)
+				WHERE id = ? AND project_id IS NULL`, ids[row.ExternalID]); err != nil {
+				return err
 			}
 		}
 		if !apply {

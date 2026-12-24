@@ -37,7 +37,7 @@
   {{if .Repeat}}<span class="row-meta mono" title="Repeats {{.Repeat}}">&#8635; {{.Repeat}}</span>{{end}}
   {{if .Subtasks}}<span class="row-meta mono" title="Subtasks done">{{.SubtasksDone}}/{{.Subtasks}}</span>{{end}}
   {{if and .ShowProject .ProjectName}}<span class="row-meta muted">#{{.ProjectSlug}}</span>{{end}}
-  {{if .ShowShipped}}<span class="row-meta mono muted">Done {{date .CompletedAt}}</span>{{if .Delivery}}<span class="pill {{deliveryclass .Task}}">{{.Delivery}}</span>{{end}}{{end}}
+  {{if and .ShowShipped .CompletedAt}}<span class="row-meta mono muted">Done {{date .CompletedAt}}</span>{{if .Delivery}}<span class="pill {{deliveryclass .Task}}">{{.Delivery}}</span>{{end}}{{end}}
   <details class="inline-pop inline-status">
     <summary aria-label="Status of {{.Key}}" title="Status: {{status .Status}}">{{if and (ne .Status "todo") (ne .Status "done")}}<span class="pill st-{{.Status}}">{{status .Status}}</span>{{else}}<span class="status-ghost">{{status .Status}}</span>{{end}}</summary>
     <div class="inline-card">

@@ -27,7 +27,7 @@ var tabs = []tabInfo{
 	{Tab: store.TabUpcoming, Label: "Upcoming", Lead: "Coming", Accent: "up.", Empty: "Nothing is due this day."},
 	{Tab: store.TabSlipping, Label: "Slipping", Lead: "Catch these", Accent: "up.", Empty: "Nothing is slipping. Keep it up."},
 	{Tab: store.TabUnowned, Label: "Needs an owner", Lead: "Needs an", Accent: "owner.", Empty: "Every open task has an owner.", leadOnly: true},
-	{Tab: store.TabShipped, Label: "Shipped", Lead: "Shipped", Accent: "work.", Empty: "Nothing shipped yet. The first one is coming up."},
+	{Tab: store.TabShipped, Label: "Completed", Lead: "Completed", Accent: "work.", Empty: "Nothing completed yet. The first one is coming up."},
 	{Tab: store.TabAll, Label: "All", Lead: "All", Accent: "tasks.", Empty: "No tasks yet. Press N to add the first one up."},
 }
 
@@ -44,6 +44,8 @@ type taskGroup struct {
 	Late      int
 	IsLate    bool
 	HasStats  bool
+	Done      int
+	ShowDone  bool // a person's group also says how many are completed
 	Tasks     []editable
 }
 
@@ -51,6 +53,7 @@ type listData struct {
 	Info       tabInfo
 	Tabs       []navLink
 	Views      []navLink
+	States     []navLink // Open, Completed, All
 	GroupLinks []navLink
 	Projects   []store.Project
 	People     []core.User    // the person filter, for leads
@@ -61,6 +64,7 @@ type listData struct {
 	ProjectID, PersonID        int64
 	PersonName                 string
 	RunningProjects, TotalOpen int
+	TotalDone                  int
 	FilterCount                int
 
 	Groups   []taskGroup
@@ -140,6 +144,11 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 		switch tab {
 		case store.TabFocus, store.TabMine, store.TabSlipping, store.TabUnowned:
 			group = "project"
+		case store.TabShipped, store.TabAll:
+			// A lead reviews the team person by person.
+			if view == "team" && q.Get("q") == "" {
+				group = "person"
+			}
 		}
 	}
 
@@ -154,8 +163,9 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 			d.Info = t
 		}
 		if !t.leadOnly || u.IsLead() {
-			if t.Tab == store.TabMine {
-				continue // Mine is in the top view switch
+			switch t.Tab {
+			case store.TabMine, store.TabFocus, store.TabShipped, store.TabAll:
+				continue // Mine is in the view switch, the rest in the status switch
 			}
 			d.Tabs = append(d.Tabs, navLink{Label: t.Label, URL: keep(q, t.Tab), Current: t.Tab == tab})
 		}
@@ -167,6 +177,19 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 	case d.Info.leadOnly && !u.IsLead():
 		f.app.Forbidden(w, r, u)
 		return
+	}
+
+	stateQ := url.Values{}
+	for k, v := range q {
+		stateQ[k] = v
+	}
+	if view == "mine" && u.IsLead() {
+		stateQ.Set("view", "mine")
+	}
+	for _, t := range []store.Tab{store.TabFocus, store.TabShipped, store.TabAll} {
+		label := map[store.Tab]string{store.TabFocus: "Open", store.TabShipped: "Completed", store.TabAll: "All"}[t]
+		d.States = append(d.States, navLink{Label: label, URL: keep(stateQ, t),
+			Current: tab == t || t == store.TabFocus && tab == store.TabMine})
 	}
 
 	// View switch: Mine | Team | Board (members: Mine | Board).
@@ -261,7 +284,8 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 	if d.Status != "" {
 		d.FilterCount++
 	}
-	if tab != store.TabFocus && tab != store.TabMine {
+	switch tab {
+	case store.TabUpcoming, store.TabSlipping, store.TabUnowned:
 		d.FilterCount++
 	}
 	if d.FilterCount > 0 {
@@ -315,6 +339,7 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 	}
 	for pid, st := range stats {
 		d.TotalOpen += st.Open
+		d.TotalDone += st.Done
 		if pid != 0 && st.Open > 0 {
 			d.RunningProjects++
 		}
@@ -335,7 +360,7 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 	d.Pager = core.NewPager(r, more)
 
 	showProject := group != "project"
-	showShipped := tab == store.TabShipped
+	showShipped := tab == store.TabShipped || tab == store.TabAll // finished rows say when
 	switch group {
 	case "project":
 		d.Groups = groupByProject(tasks, stats, team, d.Here, showShipped)
@@ -348,7 +373,12 @@ func (f *feature) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 			})
 		}
 	case "person":
-		d.Groups = groupByPerson(tasks, team, d.Here, showProject, showShipped)
+		people, err := f.store.PersonStats(ctx, u, filter)
+		if err != nil {
+			f.fail(w, r, u, err)
+			return
+		}
+		d.Groups = groupByPerson(tasks, people, team, d.Here, showProject, showShipped)
 	default:
 		if len(tasks) > 0 {
 			d.Groups = []taskGroup{{Tasks: editablesWith(tasks, team, d.Here, showProject, showShipped)}}
@@ -395,7 +425,7 @@ func groupByProject(tasks []store.Task, stats map[int64]store.ProjectCounts, tea
 	return groups
 }
 
-func groupByPerson(tasks []store.Task, team []core.User, here string, showProject, showShipped bool) []taskGroup {
+func groupByPerson(tasks []store.Task, stats map[int64]store.ProjectCounts, team []core.User, here string, showProject, showShipped bool) []taskGroup {
 	var groups []taskGroup
 	var cur []store.Task
 	curUID := int64(-1)
@@ -404,9 +434,15 @@ func groupByPerson(tasks []store.Task, team []core.User, here string, showProjec
 		if len(cur) == 0 {
 			return
 		}
+		st := stats[curUID]
 		groups = append(groups, taskGroup{
-			Name:  curName,
-			Tasks: editablesWith(cur, team, here, showProject, showShipped),
+			Name:     curName,
+			HasStats: true,
+			ShowDone: true,
+			Open:     st.Open,
+			Done:     st.Done,
+			Late:     st.Late,
+			Tasks:    editablesWith(cur, team, here, showProject, showShipped),
 		})
 	}
 	for _, t := range tasks {

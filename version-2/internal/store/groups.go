@@ -75,17 +75,25 @@ func (s *Store) ListGrouped(ctx context.Context, u *core.User, f Filter, groupBy
 		return nil, false, err
 	}
 
+	// Inside a group, finished work goes last, or newest first on Completed.
+	within := focusOrder
+	switch f.Tab {
+	case TabShipped:
+		within = doneOrder
+	case TabAll:
+		within = `t.status IN ('done','archived'), ` + focusOrder
+	}
+
 	var join string
 	switch groupBy {
 	case "project":
 		join = `LEFT JOIN projects pr ON pr.id = t.project_id`
-		order = `(t.project_id IS NULL), pr.name COLLATE NOCASE, t.project_id, ` + focusOrder
+		order = `(t.project_id IS NULL), pr.name COLLATE NOCASE, t.project_id, ` + within
 	case "due":
 		order = `(t.due_date IS NULL), t.due_date, t.priority = 0, t.priority, t.id`
 	case "person":
-		join = `LEFT JOIN (SELECT a.task_id, min(u2.name || char(0) || a.user_id) AS first_owner
-			FROM task_assignees a JOIN users u2 ON u2.id = a.user_id GROUP BY a.task_id) fo ON fo.task_id = t.id`
-		order = `(fo.first_owner IS NULL), fo.first_owner COLLATE NOCASE, ` + focusOrder
+		join = `LEFT JOIN users fo ON fo.id = ` + firstOwner
+		order = `(fo.id IS NULL), fo.name COLLATE NOCASE, fo.id, ` + within
 	}
 
 	size := perPage(f.PerPage)
@@ -99,6 +107,45 @@ func (s *Store) ListGrouped(ctx context.Context, u *core.User, f Filter, groupBy
 	more := len(ids) > size
 	tasks, err := s.load(ctx, u, ids[:min(len(ids), size)], f.WithBody)
 	return tasks, more, err
+}
+
+// firstOwner is the owner a task is listed under when grouped by person: the
+// same one load puts first.
+const firstOwner = `(SELECT a.user_id FROM task_assignees a JOIN users u2 ON u2.id = a.user_id
+	WHERE a.task_id = t.id ORDER BY u2.name COLLATE NOCASE, u2.id LIMIT 1)`
+
+// PersonStats returns open, done and late counts for each of ListGrouped's
+// "person" groups (0 for no owner). It filters as ProjectStats does.
+func (s *Store) PersonStats(ctx context.Context, u *core.User, f Filter) (map[int64]ProjectCounts, error) {
+	out := map[int64]ProjectCounts{}
+	if !signedIn(u) {
+		return out, nil
+	}
+	where, args, err := conditions(u, Filter{Search: f.Search, ProjectID: f.ProjectID, AssigneeID: f.AssigneeID})
+	if err != nil {
+		return nil, err
+	}
+	query := `SELECT COALESCE(` + firstOwner + `, 0),
+			count(*) FILTER (WHERE ` + isOpen + `),
+			count(*) FILTER (WHERE t.status = 'done'),
+			count(*) FILTER (WHERE ` + isOpen + ` AND t.due_date < ?)
+		FROM tasks t
+		WHERE ` + strings.Join(where, " AND ") + ` AND t.status <> 'archived'
+		GROUP BY 1`
+	rows, err := s.app.RDB.QueryContext(ctx, query, append([]any{s.app.Today()}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var c ProjectCounts
+		if err := rows.Scan(&id, &c.Open, &c.Done, &c.Late); err != nil {
+			return nil, err
+		}
+		out[id] = c
+	}
+	return out, rows.Err()
 }
 
 // ProjectStats returns open, done and late task counts per project_id (0 for

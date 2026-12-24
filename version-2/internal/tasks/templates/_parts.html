@@ -33,6 +33,7 @@
     <a class="trow-title" href="/tasks/{{.ID}}">{{.Title}}</a>
     {{if .ParentID}}<span class="trow-parent">in {{if .ParentVisible}}<a href="/tasks/{{.ParentID}}">{{taskkey .ParentID}} {{.ParentTitle}}</a>{{else}}{{taskkey .ParentID}} {{.ParentTitle}}{{end}}</span>{{end}}
   </div>
+  {{if .Expected}}<span class="row-meta">{{template "effort" .}}</span>{{end}}
   {{if .Repeat}}<span class="row-meta mono" title="Repeats {{.Repeat}}">&#8635; {{.Repeat}}</span>{{end}}
   {{if .Subtasks}}<span class="row-meta mono" title="Subtasks done">{{.SubtasksDone}}/{{.Subtasks}}</span>{{end}}
   {{if and .ShowProject .ProjectName}}<span class="row-meta muted">#{{.ProjectSlug}}</span>{{end}}
@@ -80,12 +81,37 @@
 <div class="row">
   {{if .Title}}<strong>{{.Title}}</strong>{{else}}<span class="muted">Add a few words for the title.</span>{{end}}
   {{if .Due}}<span class="pill pill-info">Due {{weekday .Due}}</span>{{end}}
+  {{if .Minutes}}<span class="pill pill-info">Expected {{duration .Minutes}}</span>{{end}}
   {{template "priority" .Priority}}
   {{range .People}}<span class="pill">@ {{.}}</span>{{else}}{{if not .Assignees}}{{if not .Problems}}<span class="pill">For you</span>{{end}}{{end}}{{end}}
   {{if .ProjectName}}<span class="pill"># {{.ProjectName}}</span>{{end}}
 </div>
 {{range .Problems}}<p class="hint"><span class="pill pill-warn">Check</span> {{.}}</p>{{end}}
 {{end}}
+
+{{define "effort-summary"}}{{$lead := .User.IsLead}}{{with .Task}}{{if .Expected}}<span class="mono">{{duration .Expected}}</span>{{if not .OwnExpected}} <span class="muted">from subtasks</span>{{else if and .SubtasksExpected (ne .SubtasksExpected .OwnExpected)}} <span class="muted">(subtasks: {{duration .SubtasksExpected}})</span>{{end}} <span class="muted">&middot; {{if not $lead}}you {{end}}logged {{duration .Minutes}}</span>{{if .Over}} <span class="pill pill-bad">{{duration (sub .Minutes .Expected)}} over</span>{{end}}{{else}}<span class="muted">Not set</span>{{end}}{{end}}{{end}}
+
+{{define "comment-list"}}{{$id := .Task.ID}}
+{{if .Kinds}}<fieldset class="kind-picker kind-filter">
+  <legend class="sr-only">Show updates of one type</legend>
+  <label><input type="radio" name="showkind-{{$id}}" value="all" checked><span>All</span></label>
+  {{range .Kinds}}<label><input type="radio" name="showkind-{{$id}}" value="{{.Kind}}"><span>{{commentkind .Kind}} {{.Count}}</span></label>{{end}}
+</fieldset>{{end}}
+{{if .Older}}<p><a href="{{.Older}}">Older comments</a></p>{{end}}
+{{range .Comments}}<article class="comment" data-kind="{{.Kind}}">
+  {{template "avatar" .Author}}
+  <div class="grow">
+    <p class="comment-meta"><strong>{{.Author}}</strong> <span class="mono muted">{{datetime .CreatedAt}}</span>{{if ne .Kind "update"}} <span class="pill ck-{{.Kind}}">{{commentkind .Kind}}</span>{{end}}</p>
+    <div class="prose">{{markdown .Body}}</div>
+  </div>
+</article>{{else}}<p class="muted">No updates yet.</p>{{end}}
+{{if .Newer}}<p><a href="{{.Newer}}">Newer comments</a></p>{{end}}
+{{end}}
+
+{{define "comment-kinds"}}<fieldset class="kind-picker">
+  <legend class="sr-only">Type of update</legend>
+  {{range commentkinds}}<label><input type="radio" name="kind" value="{{.}}" data-no-autosubmit{{if eq . "update"}} checked{{end}}><span>{{commentkind .}}</span></label>{{end}}
+</fieldset>{{end}}
 
 {{define "task-people"}}<fieldset class="people">
   <legend>Assignees</legend>

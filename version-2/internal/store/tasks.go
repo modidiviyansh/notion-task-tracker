@@ -56,6 +56,9 @@ type Task struct {
 	// Minutes logged on the task and its subtasks: by everyone for a lead, by
 	// the viewer alone for a member (hours are private).
 	Minutes int
+	// Expected effort in minutes, 0 for none. OwnExpected is what was typed on
+	// this task; without it, Expected is what its subtasks add up to.
+	Expected, OwnExpected, SubtasksExpected int
 
 	// Worked out when read, never stored.
 	Delivery string // "No due date", "On track", "3 days overdue", "On time", "1 day late" or ""
@@ -68,6 +71,10 @@ func (t Task) Key() string { return core.Key(t.ID) }
 
 // Open reports whether work remains.
 func (t Task) Open() bool { return t.Status != "done" && t.Status != "archived" }
+
+// Over reports more time logged than was expected. A member compares only the
+// hours they logged themselves.
+func (t Task) Over() bool { return t.Expected > 0 && t.Minutes > t.Expected }
 
 // AssignedTo reports whether the person is an assignee.
 func (t Task) AssignedTo(userID int64) bool {
@@ -135,14 +142,15 @@ func (s *Store) load(ctx context.Context, u *core.User, ids []int64, withBody bo
 			&t.Repeat, &t.RepeatNext,
 			&t.ProjectID, &t.ProjectName, &t.ProjectSlug, &t.ParentID, &t.ParentTitle, &t.ParentVisible,
 			&t.CreatedBy, &t.CreatorName, &t.UpdatedBy, &t.UpdaterName, &t.CreatedAt, &t.UpdatedAt,
-			&t.Source, &t.ExternalID)
+			&t.Source, &t.ExternalID, &t.OwnExpected)
+		t.Expected = t.OwnExpected
 		t.Delivery, t.Overdue, t.DaysLate = DeliveryOf(t.Status, t.DueDate, t.CompletedAt, today)
 		return err
 	}, `SELECT t.id, t.title, `+body+`, t.status, t.priority, COALESCE(t.due_date,''), COALESCE(t.completed_at,''),
 			t.repeat, COALESCE(t.repeat_next,0),
 			COALESCE(t.project_id,0), COALESCE(pr.name,''), COALESCE(pr.slug,''),
 			COALESCE(t.parent_id,0), COALESCE(pt.title,''), CASE WHEN pt.id IS NULL THEN 0 ELSE `+parentVis+` END,
-			t.created_by, cu.name, t.updated_by, uu.name, t.created_at, t.updated_at, t.source, COALESCE(t.external_id,'')
+			t.created_by, cu.name, t.updated_by, uu.name, t.created_at, t.updated_at, t.source, COALESCE(t.external_id,''), t.expected_minutes
 		FROM tasks t
 		JOIN users cu ON cu.id = t.created_by
 		JOIN users uu ON uu.id = t.updated_by
@@ -178,16 +186,19 @@ func (s *Store) load(ctx context.Context, u *core.User, ids []int64, withBody bo
 	}
 
 	// Whoever sees a task sees all its subtasks, so these totals leak nothing.
-	err = s.each(ctx, `SELECT parent_id, count(*), sum(status = 'done') FROM tasks
+	err = s.each(ctx, `SELECT parent_id, count(*), sum(status = 'done'), sum(expected_minutes) FROM tasks
 		WHERE parent_id IN (`+in+`) AND status <> 'archived' GROUP BY parent_id`, idArgs,
 		func(r *sql.Rows) error {
 			var id int64
-			var all, done int
-			if err := r.Scan(&id, &all, &done); err != nil {
+			var all, done, expected int
+			if err := r.Scan(&id, &all, &done, &expected); err != nil {
 				return err
 			}
 			if t := byID[id]; t != nil {
-				t.Subtasks, t.SubtasksDone = all, done
+				t.Subtasks, t.SubtasksDone, t.SubtasksExpected = all, done, expected
+				if t.OwnExpected == 0 {
+					t.Expected = expected
+				}
 			}
 			return nil
 		})

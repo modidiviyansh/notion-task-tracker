@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"updesk/internal/core"
+	"updesk/internal/dates"
 	"updesk/internal/store"
 )
 
@@ -31,10 +32,33 @@ type docRef struct {
 	Title string
 }
 
+type kindCount struct {
+	Kind  string
+	Count int
+}
+
+func kindsOf(comments []store.Comment) []kindCount {
+	count := map[string]int{}
+	for _, c := range comments {
+		count[c.Kind]++
+	}
+	if count["update"] == len(comments) {
+		return nil
+	}
+	var out []kindCount
+	for _, k := range core.CommentKinds {
+		if count[k] > 0 {
+			out = append(out, kindCount{k, count[k]})
+		}
+	}
+	return out
+}
+
 // original is the form as it was served. Only fields that differ from it are
 // saved, so an old tab cannot undo what someone else changed meanwhile.
 type original struct {
 	Title, Body, Status, Due, Repeat, Assignees string
+	Expected                                    string
 	Priority                                    int
 	ProjectID                                   int64
 }
@@ -57,6 +81,7 @@ type taskData struct {
 
 	Comments     []store.Comment
 	Older, Newer string
+	Kinds        []kindCount // the types among Comments, when there is more than plain updates
 
 	Hours     []hourEntry
 	MoreHours bool
@@ -95,7 +120,7 @@ func joinIDs(ids []int64) string {
 func formOf(t store.Task) taskForm {
 	f := taskForm{
 		Title: t.Title, Body: t.Body, Status: t.Status, Due: t.DueDate, Repeat: t.Repeat,
-		Priority: t.Priority, ProjectID: t.ProjectID, Assignees: []int64{},
+		Priority: t.Priority, ProjectID: t.ProjectID, Assignees: []int64{}, Expected: spanText(t.OwnExpected),
 	}
 	for _, p := range t.Assignees {
 		f.Assignees = append(f.Assignees, p.ID)
@@ -107,7 +132,7 @@ func originalOf(t store.Task) original {
 	f := formOf(t)
 	return original{
 		Title: f.Title, Body: fingerprint(f.Body), Status: f.Status, Due: f.Due, Repeat: f.Repeat,
-		Assignees: joinIDs(f.Assignees), Priority: f.Priority, ProjectID: f.ProjectID,
+		Assignees: joinIDs(f.Assignees), Priority: f.Priority, ProjectID: f.ProjectID, Expected: f.Expected,
 	}
 }
 
@@ -152,6 +177,7 @@ func (f *feature) renderTask(w http.ResponseWriter, r *http.Request, u *core.Use
 		return
 	}
 	d.Comments = comments
+	d.Kinds = kindsOf(comments)
 	at := func(n int) string { return taskPath(task.ID) + "?comments=" + strconv.Itoa(n) + "#comments" }
 	if older {
 		d.Older = at(page + 1)
@@ -260,6 +286,11 @@ func (f *feature) update(w http.ResponseWriter, r *http.Request, u *core.User) {
 		n := priorityOf(v)
 		form.Priority, patch.Priority = n, &n
 	}
+	badExpected := false
+	if v, ok := changed("expected"); ok {
+		n, ok := dates.ParseSpan(v)
+		form.Expected, patch.Expected, badExpected = v, &n, !ok
+	}
 	if v, ok := changed("project"); ok {
 		n := number(v)
 		form.ProjectID, patch.ProjectID = n, &n
@@ -294,6 +325,11 @@ func (f *feature) update(w http.ResponseWriter, r *http.Request, u *core.User) {
 				return
 			}
 		}
+	}
+
+	if badExpected {
+		f.renderTask(w, r, u, task, taskData{Form: form, Was: was, Editing: patch.Body != nil, Warning: badSpan}, http.StatusBadRequest)
+		return
 	}
 
 	if patch.Status != nil && *patch.Status == "done" && f.askFirst(w, r, u, task, taskPath(id)) {
@@ -438,7 +474,7 @@ func (f *feature) addSubtask(w http.ResponseWriter, r *http.Request, u *core.Use
 
 func (f *feature) addComment(w http.ResponseWriter, r *http.Request, u *core.User) {
 	id := pathID(r)
-	_, err := f.store.AddComment(r.Context(), u, id, r.PostFormValue("body"))
+	_, err := f.store.AddCommentOfKind(r.Context(), u, id, r.PostFormValue("kind"), r.PostFormValue("body"))
 	f.done(w, r, u, returnTo(r, taskPath(id)+"#comments"), err)
 }
 

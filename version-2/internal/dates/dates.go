@@ -23,6 +23,7 @@ type Quick struct {
 	Title    string
 	Due      string // "YYYY-MM-DD" or ""
 	Priority int    // 1 (urgent) to 4, 0 for none
+	Minutes  int    // expected effort, such as "4h" or "~90m"; 0 for none
 	// Assignees are the "@name" tokens without "@", in order, once each. They are
 	// removed from Title whether or not such a person exists, so the caller must
 	// report a name it cannot match instead of dropping it.
@@ -166,11 +167,19 @@ func Parse(line string, now time.Time) Quick {
 		tokens[lastUnused].used = true
 	}
 
+	// Before the date, so that "friday 4h" still ends in a date; and again after
+	// it, for "4h friday".
+	q.Minutes = findSpan(tokens)
+
 	if d, ok := findDate(tokens, today); ok {
 		q.Due = d.date.Format(time.DateOnly)
 		for i := d.from; i < d.to; i++ {
 			tokens[i].used = true
 		}
+	}
+
+	if q.Minutes == 0 {
+		q.Minutes = endSpan(tokens)
 	}
 
 	for i := range tokens {

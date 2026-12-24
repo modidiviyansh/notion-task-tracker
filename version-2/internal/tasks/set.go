@@ -9,12 +9,13 @@ import (
 	"unicode"
 
 	"updesk/internal/core"
+	"updesk/internal/dates"
 	"updesk/internal/store"
 )
 
 // set changes one thing about a task from a list: POST /tasks/{id}/set with
 // field (status, priority, due, assignee, assignees, today, repeat, title, body,
-// project, or bulk), value and next, a local path to go back to. The page it
+// expected, project, or bulk), value and next, a local path to go back to. The page it
 // returns to offers to undo. Undo also sends from, the value it takes back: a
 // newer one is left alone.
 func (f *feature) set(w http.ResponseWriter, r *http.Request, u *core.User) {
@@ -136,6 +137,19 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 			message = key + " repeats " + strings.ToLower(core.RepeatLabel(value)) + "."
 		}
 		err = apply(store.Patch{Repeat: &value}, store.Patch{Repeat: &from})
+	case "expected":
+		n, ok := dates.ParseSpan(value)
+		made, okMade := dates.ParseSpan(from)
+		if !ok || !okMade {
+			err = store.InputError(badSpan)
+			break
+		}
+		was, value = spanText(task.OwnExpected), spanText(n)
+		message = key + " has no expected hours now."
+		if n != 0 {
+			message = key + " is expected to take " + value + "."
+		}
+		err = apply(store.Patch{Expected: &n}, store.Patch{Expected: &made})
 	case "project":
 		n := number(value)
 		if n == 0 && value != "" && value != "0" {

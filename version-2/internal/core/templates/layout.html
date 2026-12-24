@@ -135,7 +135,7 @@
       <label class="field">Owner <select id="upadd-assignee" name="assignee"><option value="">Auto (you)</option></select></label>
       <label class="field">Priority <select id="upadd-priority" name="priority"><option value="">Auto</option></select></label>
     </div>
-    <p class="hint">Type a date (tomorrow, next fri, 05/01), a priority (p1 to p4), @person or #project, or pick them above.</p>
+    <p class="hint">Type a date (tomorrow, next fri, 05/01), expected hours (4h), a priority (p1 to p4), @person or #project, or pick them above.</p>
     <div class="row between upadd-actions">
       <label class="check"><input type="checkbox" id="upadd-another" name="another" value="1"> Add another</label>
       <div class="row end">
@@ -177,6 +177,8 @@
 </form>{{end}}
 
 {{/* {{template "priority" .Priority}} shows nothing for 0. */}}
+{{define "effort"}}{{if .Expected}}<span class="effort mono{{if .Over}} late{{end}}" title="{{if .Over}}Over the expected hours{{else if .Minutes}}Logged of expected hours{{else}}Expected hours{{end}}">{{if .Minutes}}{{duration .Minutes}} of {{duration .Expected}}{{else}}{{duration .Expected}} est{{end}}</span>{{end}}{{end}}
+
 {{define "priority"}}{{if priority .}}<span class="pill p{{.}}">{{priority .}}</span>{{end}}{{end}}
 {{define "status"}}<span class="pill st-{{.}}">{{status .}}</span>{{end}}
 {{/* {{template "avatar" .Name}} */}}

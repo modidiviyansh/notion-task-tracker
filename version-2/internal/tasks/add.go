@@ -21,6 +21,7 @@ const maxLine = 2000 // bytes of a quick-add line
 type draft struct {
 	Title, Due  string
 	Priority    int
+	Minutes     int      // expected effort
 	Assignees   []int64  // nil when nobody was named: the creator
 	People      []string // names of those matched
 	ProjectID   int64
@@ -34,7 +35,7 @@ func (f *feature) resolve(ctx context.Context, line string) (draft, error) {
 		return draft{}, err
 	}
 	q := dates.Parse(line, f.app.Now())
-	d := draft{Title: q.Title, Due: q.Due, Priority: q.Priority}
+	d := draft{Title: q.Title, Due: q.Due, Priority: q.Priority, Minutes: q.Minutes}
 	if len(q.Assignees) > 0 {
 		d.Assignees = []int64{}
 	}
@@ -123,7 +124,7 @@ func (d draft) problems() []string {
 func (d draft) form(u *core.User, parent int64) taskForm {
 	form := taskForm{
 		Title: d.Title, Body: store.BodyTemplate, Status: "todo", Priority: d.Priority, Due: d.Due,
-		ProjectID: d.ProjectID, Assignees: d.Assignees, ParentID: parent,
+		ProjectID: d.ProjectID, Assignees: d.Assignees, ParentID: parent, Expected: spanText(d.Minutes),
 	}
 	if form.Assignees == nil {
 		form.Assignees = []int64{u.ID}
@@ -134,13 +135,14 @@ func (d draft) form(u *core.User, parent int64) taskForm {
 func (d draft) newTask(parent int64) store.NewTask {
 	return store.NewTask{
 		Title: d.Title, Priority: d.Priority, DueDate: d.Due,
-		ProjectID: d.ProjectID, ParentID: parent, Assignees: d.Assignees,
+		ProjectID: d.ProjectID, ParentID: parent, Assignees: d.Assignees, Expected: d.Minutes,
 	}
 }
 
 // taskForm is what the fields of the new and edit forms hold.
 type taskForm struct {
 	Title, Body, Status, Due, Repeat, Subtasks string
+	Expected                                   string // as typed, such as "4h"
 	Priority                                   int
 	ProjectID, ParentID                        int64
 	Assignees                                  []int64
@@ -152,6 +154,16 @@ type option struct {
 	Name string
 	On   bool
 }
+
+// spanText is an expected effort as its input shows it.
+func spanText(minutes int) string {
+	if minutes <= 0 {
+		return ""
+	}
+	return core.FormatMinutes(minutes)
+}
+
+const badSpan = "Write expected hours like 4, 2.5 or 1:30."
 
 // choices are the project and people pickers. keepProject and keep name what a
 // task already has, so saving it does not silently drop an archived project or a
@@ -312,6 +324,7 @@ func (f *feature) create(w http.ResponseWriter, r *http.Request, u *core.User) {
 		Title: rawTitle, Body: body, Status: p.Get("status"), Due: p.Get("due"), Subtasks: subRaw,
 		Priority: priorityOf(p.Get("priority")), ProjectID: number(p.Get("project")),
 		ParentID: number(p.Get("parent")), Assignees: postedIDs(p["assignee"]), Today: p.Get("today") != "",
+		Expected: p.Get("expected"),
 	}
 	if len(rawTitle) > maxLine {
 		f.renderNew(w, r, u, form, []string{"That title is too long."})
@@ -340,7 +353,14 @@ func (f *feature) create(w http.ResponseWriter, r *http.Request, u *core.User) {
 	} else if len(form.Assignees) == 0 && d.Assignees != nil {
 		form.Assignees = d.Assignees
 	}
+	if strings.TrimSpace(form.Expected) == "" {
+		form.Expected = spanText(d.Minutes)
+	}
 	problems := d.problems()
+	expected, ok := dates.ParseSpan(form.Expected)
+	if !ok {
+		problems = append(problems, badSpan)
+	}
 	subTasks, subProblems, err := f.parseSubtaskLines(r.Context(), subRaw)
 	if err != nil {
 		f.fail(w, r, u, err)
@@ -353,7 +373,7 @@ func (f *feature) create(w http.ResponseWriter, r *http.Request, u *core.User) {
 	}
 	id, _, err := f.store.CreateTree(r.Context(), u, store.NewTask{
 		Title: form.Title, Body: form.Body, Status: form.Status, Priority: form.Priority, DueDate: form.Due,
-		ProjectID: form.ProjectID, ParentID: form.ParentID, Assignees: form.Assignees,
+		ProjectID: form.ProjectID, ParentID: form.ParentID, Assignees: form.Assignees, Expected: expected,
 	}, subTasks)
 	var in store.InputError
 	switch {
@@ -518,6 +538,9 @@ func (f *feature) quick(w http.ResponseWriter, r *http.Request, u *core.User) {
 	message := "Added " + core.Key(id)
 	if d.Due != "" {
 		message += ", due " + core.FormatDate(d.Due, f.app.Now())
+	}
+	if d.Minutes > 0 {
+		message += ", expected " + core.FormatMinutes(d.Minutes)
 	}
 	if len(d.People) > 0 {
 		message += ", for " + strings.Join(d.People, " and ")

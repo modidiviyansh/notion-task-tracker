@@ -54,6 +54,7 @@
         </div>
         {{if .Subtasks}}<span class="progress" aria-label="{{.SubtasksDone}} of {{.Subtasks}} subtasks done"><span style="width:{{pct .SubtasksDone .Subtasks}}%"></span></span>{{end}}
         <div class="card-meta">
+          {{template "effort" .}}
           <details class="inline-pop">
             <summary aria-label="Due date of {{.Key}}">{{if .Overdue}}<span class="late">{{late .DaysLate}}</span>{{else if .DueDate}}<span>{{duelabel .DueDate}}</span>{{else}}<span class="due-ghost">Due</span>{{end}}</summary>
             <div class="inline-card inline-left">

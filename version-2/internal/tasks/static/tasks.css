@@ -240,3 +240,26 @@ a.cal-num:hover { text-decoration: underline; }
 .save-template-form input { flex: 1 1 140px; min-height: 30px; padding: 3px 8px; font-size: 13px; }
 body:has(.bulk-bar:not([hidden])) .flash[data-undo] { bottom: 124px; }
 @media (max-width: 860px) { body:has(.bulk-bar:not([hidden])) .flash[data-undo] { bottom: 230px; } }
+
+/* Types of update: chips to pick one when posting, and to filter the list. */
+.kind-picker { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.kind-picker label { position: relative; cursor: pointer; }
+.kind-picker input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.kind-picker span { display: inline-block; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.kind-picker label:hover span { border-color: var(--text); }
+.kind-picker input:checked + span { background: var(--text); border-color: var(--text); color: var(--bg); }
+.kind-picker input:focus-visible + span { outline: 2px solid var(--info); outline-offset: 2px; }
+.kind-filter { margin-bottom: 12px; }
+.ck-blocker { --c: var(--bad); }
+.ck-link { --c: var(--info); }
+.ck-client { --c: var(--warn); }
+.ck-feedback { --c: var(--ok); }
+.ck-notice { --c: var(--text); }
+.comment-meta .pill { margin-left: 4px; }
+.updates:has(.kind-filter input[value="update"]:checked) .comment:not([data-kind="update"]),
+.updates:has(.kind-filter input[value="blocker"]:checked) .comment:not([data-kind="blocker"]),
+.updates:has(.kind-filter input[value="link"]:checked) .comment:not([data-kind="link"]),
+.updates:has(.kind-filter input[value="client"]:checked) .comment:not([data-kind="client"]),
+.updates:has(.kind-filter input[value="feedback"]:checked) .comment:not([data-kind="feedback"]),
+.updates:has(.kind-filter input[value="notice"]:checked) .comment:not([data-kind="notice"]) { display: none; }
+.kv-form input[type="text"] { width: 140px; min-height: 30px; padding: 3px 8px; font-size: 13px; }

@@ -62,6 +62,19 @@
     </div>
 
     <div class="kv-row">
+      <span class="kv-label">Expected</span>
+      <details class="kv-edit">
+        <summary class="kv-val">{{template "effort-summary" .}}</summary>
+        <form class="kv-form" method="post" action="/tasks/{{.Task.ID}}/set" data-quick>
+          <input type="hidden" name="field" value="expected">
+          <input type="hidden" name="next" value="{{$next}}">
+          <input type="text" name="value" value="{{if .Task.OwnExpected}}{{duration .Task.OwnExpected}}{{end}}" placeholder="4, 2.5 or 1:30" maxlength="20" autocomplete="off" aria-label="Expected hours">
+          <button class="btn btn-sm">Save</button>
+        </form>
+      </details>
+    </div>
+
+    <div class="kv-row">
       <span class="kv-label">Priority</span>
       <details class="kv-edit">
         <summary class="kv-val">{{if .Task.Priority}}{{if eq .Task.Priority 1}}<span class="dot-urgent"></span> {{end}}{{priority .Task.Priority}}{{else}}<span class="muted">None</span>{{end}}</summary>
@@ -129,6 +142,7 @@
         </form>
         <a class="grow trow-title" href="/tasks/{{.ID}}">{{.Title}}</a>
         {{template "priority" .Priority}}
+        {{template "effort" .}}
         <span>{{template "task-due" .}}</span>
         {{template "task-who" .}}
       </li>{{end}}
@@ -159,26 +173,19 @@
     </form>
   </section>
 
-  <section class="panel-section" id="panel-comments">
+  <section class="panel-section updates" id="panel-comments">
     <h2 class="panel-heading">Updates</h2>
-    {{if .Older}}<p><a href="{{.Older}}">Older comments</a></p>{{end}}
-    {{range .Comments}}<article class="comment">
-      {{template "avatar" .Author}}
-      <div class="grow">
-        <p class="comment-meta"><strong>{{.Author}}</strong> <span class="mono muted">{{datetime .CreatedAt}}</span></p>
-        <div class="prose">{{markdown .Body}}</div>
-      </div>
-    </article>{{else}}<p class="muted">No updates yet.</p>{{end}}
-    {{if .Newer}}<p><a href="{{.Newer}}">Newer comments</a></p>{{end}}
+    {{template "comment-list" .}}
     <form class="stack" method="post" action="/tasks/{{.Task.ID}}/comments" data-quick>
       <input type="hidden" name="next" value="{{$next}}">
+      {{template "comment-kinds"}}
       <textarea class="comment-box" name="body" required maxlength="10000" rows="2" placeholder="Write an update…" aria-label="New comment"></textarea>
       <div class="row end"><button class="btn btn-sm">Comment</button></div>
     </form>
   </section>
 
   <section class="panel-section" id="panel-hours">
-    <div class="row between"><h2 class="panel-heading">{{if .User.IsLead}}Hours{{else}}Your hours{{end}}</h2><span class="mono">{{duration .Task.Minutes}}</span></div>
+    <div class="row between"><h2 class="panel-heading">{{if .User.IsLead}}Hours{{else}}Your hours{{end}}</h2><span class="mono{{if .Task.Over}} late{{end}}">{{duration .Task.Minutes}}{{if .Task.Expected}} of {{duration .Task.Expected}}{{end}}</span></div>
     <p class="flash flash-error" role="alert" data-hours-error hidden></p>
     <form class="log-time" method="post" action="/hours" data-panel-hours>
       <input type="hidden" name="task_id" value="{{.Task.ID}}">

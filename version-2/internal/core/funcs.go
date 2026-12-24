@@ -34,6 +34,22 @@ var repeatLabels = map[string]string{
 	"daily": "Daily", "weekdays": "Weekdays", "weekly": "Weekly", "monthly": "Monthly",
 }
 
+// CommentKinds are what a comment can be; the first is the plain one.
+var CommentKinds = []string{"update", "blocker", "link", "client", "feedback", "notice"}
+
+var commentKindLabels = map[string]string{
+	"update": "Update", "blocker": "Blocker", "link": "Link", "client": "Client note",
+	"feedback": "Internal feedback", "notice": "Task notice",
+}
+
+// CommentKindLabel names a stored comment type.
+func CommentKindLabel(k string) string {
+	if l, ok := commentKindLabels[k]; ok {
+		return l
+	}
+	return k
+}
+
 // StatusLabel names a stored status.
 func StatusLabel(s string) string {
 	if l, ok := statusLabels[s]; ok {
@@ -218,19 +234,21 @@ func (a *App) funcs() template.FuncMap {
 			}
 			return FormatDate(Stamp(t), a.Now()) + ", " + t.Format("15:04")
 		},
-		"today":      a.Today,
-		"status":     func(v any) string { return StatusLabel(stringOf(v)) },
-		"statuses":   func() []string { return Statuses },
-		"priority":   func(v any) string { return PriorityLabel(intOf(v)) },
-		"priorities": func() []int { return Priorities },
-		"initials":   func(v any) string { return Initials(stringOf(v)) },
-		"tone":       func(v any) string { return tone(stringOf(v)) },
-		"taskkey":    func(v any) string { return Key(int64(intOf(v))) },
-		"duration":   func(v any) string { return FormatMinutes(intOf(v)) },
-		"markdown":   func(v any) template.HTML { return a.Markdown(stringOf(v)) },
-		"asset":      a.assetURL,
-		"add":        func(x, y any) int { return intOf(x) + intOf(y) },
-		"sub":        func(x, y any) int { return intOf(x) - intOf(y) },
+		"today":        a.Today,
+		"commentkinds": func() []string { return CommentKinds },
+		"commentkind":  func(v any) string { return CommentKindLabel(stringOf(v)) },
+		"status":       func(v any) string { return StatusLabel(stringOf(v)) },
+		"statuses":     func() []string { return Statuses },
+		"priority":     func(v any) string { return PriorityLabel(intOf(v)) },
+		"priorities":   func() []int { return Priorities },
+		"initials":     func(v any) string { return Initials(stringOf(v)) },
+		"tone":         func(v any) string { return tone(stringOf(v)) },
+		"taskkey":      func(v any) string { return Key(int64(intOf(v))) },
+		"duration":     func(v any) string { return FormatMinutes(intOf(v)) },
+		"markdown":     func(v any) template.HTML { return a.Markdown(stringOf(v)) },
+		"asset":        a.assetURL,
+		"add":          func(x, y any) int { return intOf(x) + intOf(y) },
+		"sub":          func(x, y any) int { return intOf(x) - intOf(y) },
 		// pct is part of total as a whole percentage, for CSS bar widths.
 		"pct": func(part, total any) int {
 			p, t := intOf(part), intOf(total)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"updesk/internal/core"
+	"updesk/internal/dates"
 )
 
 // BodyTemplate is the description a new task starts with when none is given.
@@ -33,6 +34,7 @@ type NewTask struct {
 	DueDate   string // "YYYY-MM-DD" or ""
 	Repeat    string // "", "daily", "weekdays", "weekly", "monthly"; top-level tasks only
 	ProjectID int64  // 0 for none (a subtask then takes its parent's)
+	Expected  int    // expected effort in minutes, 0 for none
 	ParentID  int64  // makes a subtask; the creator must be able to see the parent
 	// Assignees nil means the creator; empty but not nil means nobody.
 	Assignees []int64
@@ -54,6 +56,7 @@ type Patch struct {
 	Repeat    *string  // "", "daily", "weekdays", "weekly", "monthly"; top-level tasks only
 	ProjectID *int64   // 0 clears
 	ParentID  *int64   // 0 makes it a top-level task
+	Expected  *int     // expected effort in minutes, 0 clears
 	Assignees *[]int64 // the whole new set
 	// Owner replaces the one assignee (0 for nobody) and takes the place of
 	// Assignees. A task with several is refused, so that none are lost.
@@ -109,6 +112,13 @@ func checkStatus(s string) error {
 func checkPriority(p int) error {
 	if p < 0 || p > 4 {
 		return InputError("Priority is 1 to 4, or none.")
+	}
+	return nil
+}
+
+func checkExpected(m int) error {
+	if m < 0 || m > dates.MaxSpan {
+		return InputError("Write expected hours like 4, 2.5 or 1:30.")
 	}
 	return nil
 }
@@ -230,6 +240,9 @@ func prepareTask(u *core.User, n NewTask) (NewTask, []int64, error) {
 	if err := checkDue(n.DueDate); err != nil {
 		return n, nil, err
 	}
+	if err := checkExpected(n.Expected); err != nil {
+		return n, nil, err
+	}
 	if err := checkRepeat(n.Repeat); err != nil {
 		return n, nil, err
 	}
@@ -325,10 +338,10 @@ func (s *Store) insertTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 		completed = core.Stamp(now)
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (project_id, parent_id, title, body, status, priority,
-			due_date, completed_at, created_by, updated_by, created_at, updated_at, source, repeat, repeat_anchor)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			due_date, completed_at, created_by, updated_by, created_at, updated_at, source, repeat, repeat_anchor, expected_minutes)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		null(project), null(n.ParentID), n.Title, n.Body, n.Status, n.Priority, null(n.DueDate),
-		null(completed), u.ID, u.ID, core.Stamp(now), core.Stamp(now), n.Source, n.Repeat, dayOfMonth(n.DueDate))
+		null(completed), u.ID, u.ID, core.Stamp(now), core.Stamp(now), n.Source, n.Repeat, dayOfMonth(n.DueDate), n.Expected)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -608,13 +621,13 @@ func (s *Store) BulkUndo(ctx context.Context, u *core.User, items []UndoItem) (i
 func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now time.Time, id int64, p Patch) (*UndoItem, *urgentAlert, error) {
 	vis, args := Visible(u, "t")
 	var title, body, status, due, completed, reopened, repeat string
-	var priority, anchor int
+	var priority, anchor, expected int
 	var project, parent, repeatNext, createdBy int64
 	err := tx.QueryRowContext(ctx, `SELECT t.title, t.body, t.status, t.priority, COALESCE(t.due_date,''),
 			COALESCE(t.completed_at,''), COALESCE(t.project_id,0), COALESCE(t.parent_id,0),
-			COALESCE(t.reopened_from,''), t.repeat, COALESCE(t.repeat_next,0), t.created_by, t.repeat_anchor
+			COALESCE(t.reopened_from,''), t.repeat, COALESCE(t.repeat_next,0), t.created_by, t.repeat_anchor, t.expected_minutes
 		FROM tasks t WHERE t.id = ? AND `+vis, append([]any{id}, args...)...).
-		Scan(&title, &body, &status, &priority, &due, &completed, &project, &parent, &reopened, &repeat, &repeatNext, &createdBy, &anchor)
+		Scan(&title, &body, &status, &priority, &due, &completed, &project, &parent, &reopened, &repeat, &repeatNext, &createdBy, &anchor, &expected)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrNotFound
 	}
@@ -625,7 +638,7 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 		if was.Title != nil && *was.Title != title || was.Body != nil && *was.Body != body ||
 			was.Status != nil && *was.Status != status || was.Priority != nil && *was.Priority != priority ||
 			was.DueDate != nil && *was.DueDate != due || was.ProjectID != nil && *was.ProjectID != project ||
-			was.Repeat != nil && *was.Repeat != repeat {
+			was.Repeat != nil && *was.Repeat != repeat || was.Expected != nil && *was.Expected != expected {
 			return nil, nil, ErrChanged
 		}
 		if was.Owner != nil {
@@ -712,6 +725,14 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 		set("due_date", null(*p.DueDate))
 		finalDue = *p.DueDate
 	}
+	finalExpected := expected
+	if p.Expected != nil && *p.Expected != expected {
+		if err := checkExpected(*p.Expected); err != nil {
+			return nil, nil, err
+		}
+		set("expected_minutes", *p.Expected)
+		finalExpected = *p.Expected
+	}
 	if p.ProjectID != nil && *p.ProjectID != project {
 		if err := checkProject(ctx, tx, *p.ProjectID); err != nil {
 			return nil, nil, err
@@ -794,6 +815,7 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 			oldProject: project,
 			repeat:     finalRepeat,
 			anchor:     anchor,
+			expected:   finalExpected,
 			createdBy:  createdBy,
 			assignees:  finalPeople,
 		})
@@ -854,6 +876,10 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 		undo.Patch.DueDate = new(due)
 		undo.Patch.IfStill.DueDate = new(*p.DueDate)
 	}
+	if p.Expected != nil && *p.Expected != expected {
+		undo.Patch.Expected = new(expected)
+		undo.Patch.IfStill.Expected = new(*p.Expected)
+	}
 	if p.ProjectID != nil && *p.ProjectID != project {
 		undo.Patch.ProjectID = new(project)
 		undo.Patch.IfStill.ProjectID = new(*p.ProjectID)
@@ -868,6 +894,7 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 type repeatSpec struct {
 	title, body, due, repeat string
 	priority, anchor         int
+	expected                 int
 	project, oldProject      int64
 	createdBy                int64
 	assignees                []int64
@@ -940,10 +967,10 @@ func (s *Store) spawnRepeatTx(ctx context.Context, tx *sql.Tx, u *core.User, now
 	due := nextDueDate(sp.repeat, sp.due, core.Day(now), anchor)
 	stamp := core.Stamp(now)
 	res, err := tx.ExecContext(ctx, `INSERT INTO tasks (project_id, parent_id, title, body, status, priority,
-			due_date, completed_at, created_by, updated_by, created_at, updated_at, source, repeat, repeat_anchor, fresh)
-		VALUES (?,NULL,?,?,'todo',?,?,NULL,?,?,?,?,'web',?,?,1)`,
+			due_date, completed_at, created_by, updated_by, created_at, updated_at, source, repeat, repeat_anchor, fresh, expected_minutes)
+		VALUES (?,NULL,?,?,'todo',?,?,NULL,?,?,?,?,'web',?,?,1,?)`,
 		null(sp.project), sp.title, sp.body, sp.priority, null(due),
-		sp.createdBy, u.ID, stamp, stamp, sp.repeat, anchor)
+		sp.createdBy, u.ID, stamp, stamp, sp.repeat, anchor, sp.expected)
 	if err != nil {
 		return 0, err
 	}
@@ -958,11 +985,11 @@ func (s *Store) spawnRepeatTx(ctx context.Context, tx *sql.Tx, u *core.User, now
 	type subSpec struct {
 		id, project, createdBy int64
 		title, body            string
-		priority               int
+		priority, expected     int
 	}
 	subs, err := collect(ctx, tx, func(r *sql.Rows, s *subSpec) error {
-		return r.Scan(&s.id, &s.title, &s.body, &s.priority, &s.project, &s.createdBy)
-	}, `SELECT id, title, body, priority, COALESCE(project_id,0), created_by FROM tasks
+		return r.Scan(&s.id, &s.title, &s.body, &s.priority, &s.project, &s.createdBy, &s.expected)
+	}, `SELECT id, title, body, priority, COALESCE(project_id,0), created_by, expected_minutes FROM tasks
 		WHERE parent_id = ? AND status <> 'archived' ORDER BY id`, origID)
 	if err != nil {
 		return 0, err
@@ -973,10 +1000,10 @@ func (s *Store) spawnRepeatTx(ctx context.Context, tx *sql.Tx, u *core.User, now
 			subProj = sp.project
 		}
 		sres, err := tx.ExecContext(ctx, `INSERT INTO tasks (project_id, parent_id, title, body, status, priority,
-				due_date, completed_at, created_by, updated_by, created_at, updated_at, source, fresh)
-			VALUES (?,?,?,?,'todo',?,NULL,NULL,?,?,?,?,'web',1)`,
+				due_date, completed_at, created_by, updated_by, created_at, updated_at, source, fresh, expected_minutes)
+			VALUES (?,?,?,?,'todo',?,NULL,NULL,?,?,?,?,'web',1,?)`,
 			null(subProj), copyID, sub.title, sub.body, sub.priority,
-			sub.createdBy, u.ID, stamp, stamp)
+			sub.createdBy, u.ID, stamp, stamp, sub.expected)
 		if err != nil {
 			return 0, err
 		}

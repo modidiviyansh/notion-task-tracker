@@ -16,7 +16,7 @@
   {{if .Parent}}<input type="hidden" name="parent" value="{{.Parent.ID}}">{{end}}
   {{if .Form.Today}}<input type="hidden" name="today" value="1">{{end}}
   <input type="hidden" name="was_assignees" value="{{.WasAssignees}}">
-  <label class="field">Title <input type="text" name="title" value="{{.Form.Title}}" required maxlength="1000" autocomplete="off" autofocus><span class="hint">Dates, p1–p4, @person and #project work here too.</span></label>
+  <label class="field">Title <input type="text" name="title" value="{{.Form.Title}}" required maxlength="1000" autocomplete="off" autofocus><span class="hint">Dates, p1–p4, 4h, @person and #project work here too.</span></label>
   <div class="fields">
     <label class="field">Status
       <select name="status">{{range statuses}}<option value="{{.}}"{{if eq . $.Data.Form.Status}} selected{{end}}>{{status .}}</option>{{end}}</select>
@@ -25,6 +25,7 @@
       <select name="priority"><option value="0">None</option>{{range priorities}}<option value="{{.}}"{{if eq . $.Data.Form.Priority}} selected{{end}}>{{priority .}}</option>{{end}}</select>
     </label>
     <label class="field">Due date <input type="date" name="due" value="{{.Form.Due}}"></label>
+    <label class="field">Expected hours <input type="text" name="expected" value="{{.Form.Expected}}" placeholder="4 or 1:30" maxlength="20" autocomplete="off"></label>
     <label class="field">Project
       <select name="project"><option value="0">{{if .Parent}}Same as the parent{{else}}No project{{end}}</option>{{range .Projects}}<option value="{{.ID}}"{{if eq .ID $.Data.Form.ProjectID}} selected{{end}}>{{.Name}}</option>{{end}}</select>
     </label>

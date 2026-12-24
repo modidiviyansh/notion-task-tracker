@@ -15,9 +15,10 @@
   {{if $t.Subtasks}}
   <span class="progress" title="{{$t.SubtasksDone}} of {{$t.Subtasks}} subtasks"><span style="width:{{pct $t.SubtasksDone $t.Subtasks}}%"></span></span>
   {{end}}
-  {{if or $t.DueLabel $t.RepeatLabel $t.ParentID (and .ShowProject $t.ProjectName) (gt $t.Subtasks 0)}}
+  {{if or $t.DueLabel $t.RepeatLabel $t.ParentID (and .ShowProject $t.ProjectName) (gt $t.Subtasks 0) (gt $t.Expected 0)}}
   <div class="lane-meta">
     {{if $t.DueLabel}}<span class="{{if $t.Overdue}}late{{end}}">{{$t.DueLabel}}</span>{{end}}
+    {{if $t.Expected}}{{template "effort" $t}}{{end}}
     {{if $t.RepeatLabel}}<span class="lane-repeat">{{$t.RepeatLabel}}</span>{{end}}
     {{if and .ShowProject $t.ProjectName}}<span>{{$t.ProjectName}}</span>{{end}}
     {{if $t.ParentID}}<span class="lane-parent">in {{if $t.ParentVisible}}<a href="/tasks/{{$t.ParentID}}" draggable="false">{{taskkey $t.ParentID}} {{$t.ParentTitle}}</a>{{else}}{{taskkey $t.ParentID}} {{$t.ParentTitle}}{{end}}</span>{{end}}

@@ -16,6 +16,7 @@
     <input type="hidden" name="was_body" value="{{.Was.Body}}">
     <input type="hidden" name="was_status" value="{{.Was.Status}}">
     <input type="hidden" name="was_priority" value="{{.Was.Priority}}">
+    <input type="hidden" name="was_expected" value="{{.Was.Expected}}">
     <input type="hidden" name="was_due" value="{{.Was.Due}}">
     <input type="hidden" name="was_project" value="{{.Was.ProjectID}}">
     {{if not .Task.ParentID}}<input type="hidden" name="was_repeat" value="{{.Was.Repeat}}">{{end}}
@@ -36,6 +37,14 @@
         <details class="kv-edit">
           <summary class="kv-val">{{if .Task.Overdue}}<span class="late">{{weekday .Task.DueDate}} &middot; {{late .Task.DaysLate}}</span>{{else if .Task.DueDate}}{{weekday .Task.DueDate}}{{else}}<span class="muted">No due date</span>{{end}}</summary>
           <div class="kv-form"><input type="date" name="due" value="{{.Form.Due}}" aria-label="Due date"></div>
+        </details>
+      </div>
+
+      <div class="kv-row">
+        <span class="kv-label">Expected</span>
+        <details class="kv-edit">
+          <summary class="kv-val">{{template "effort-summary" .}}</summary>
+          <div class="kv-form"><input type="text" name="expected" value="{{.Form.Expected}}" placeholder="4, 2.5 or 1:30" maxlength="20" autocomplete="off" aria-label="Expected hours"></div>
         </details>
       </div>
 
@@ -98,6 +107,7 @@
         <span class="key">{{.Key}}</span>
         <a class="grow trow-title" href="/tasks/{{.ID}}">{{.Title}}</a>
         {{template "priority" .Priority}}
+        {{template "effort" .}}
         {{if ne .Status "todo"}}{{template "status" .Status}}{{end}}
         <span>{{template "task-due" .}}</span>
         {{template "task-who" .}}
@@ -110,18 +120,11 @@
   </section>
   {{end}}
 
-  <section class="card" id="comments">
+  <section class="card updates" id="comments">
     <h2 class="card-title">Updates</h2>
-    {{if .Older}}<p><a href="{{.Older}}">Older comments</a></p>{{end}}
-    {{range .Comments}}<article class="comment">
-      {{template "avatar" .Author}}
-      <div class="grow">
-        <p class="comment-meta"><strong>{{.Author}}</strong> <span class="mono muted">{{datetime .CreatedAt}}</span></p>
-        <div class="prose">{{markdown .Body}}</div>
-      </div>
-    </article>{{else}}<p class="muted">No updates yet.</p>{{end}}
-    {{if .Newer}}<p><a href="{{.Newer}}">Newer comments</a></p>{{end}}
+    {{template "comment-list" .}}
     <form class="stack" method="post" action="/tasks/{{.Task.ID}}/comments" data-guard>
+      {{template "comment-kinds"}}
       <textarea class="comment-box" name="body" required maxlength="10000" rows="3" placeholder="Write an update…" aria-label="New comment"></textarea>
       <div class="row end"><button class="btn">Comment</button></div>
     </form>
@@ -130,7 +133,7 @@
 
 <aside class="task-side">
   <section class="card" id="hours">
-    <div class="row between"><h2 class="card-title">{{if $.User.IsLead}}Hours{{else}}Your hours{{end}}</h2><span class="mono">{{duration .Task.Minutes}}</span></div>
+    <div class="row between"><h2 class="card-title">{{if $.User.IsLead}}Hours{{else}}Your hours{{end}}</h2><span class="mono{{if .Task.Over}} late{{end}}">{{duration .Task.Minutes}}{{if .Task.Expected}} of {{duration .Task.Expected}}{{end}}</span></div>
     <form class="log-time" method="post" action="/hours" data-guard>
       <input type="hidden" name="task_id" value="{{.Task.ID}}">
       <input type="hidden" name="next" value="/tasks/{{.Task.ID}}#hours">

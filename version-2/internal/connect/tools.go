@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"updesk/internal/core"
+	"updesk/internal/dates"
 	"updesk/internal/store"
 )
 
@@ -56,6 +58,7 @@ type taskInput struct {
 	DueDate     string   `json:"due_date,omitempty" jsonschema:"YYYY-MM-DD; only if the person gave a date"`
 	Priority    *int     `json:"priority,omitempty" jsonschema:"1 (urgent) to 4 (low); only if the person gave one"`
 	Assignees   []string `json:"assignees,omitempty" jsonschema:"names from list_people; leave out to assign it to the person you act for"`
+	Expected    *float64 `json:"expected_hours,omitempty" jsonschema:"hours it should take, such as 2.5; only if the person gave them"`
 }
 
 type subtaskInput struct {
@@ -64,6 +67,7 @@ type subtaskInput struct {
 	DueDate   string   `json:"due_date,omitempty" jsonschema:"YYYY-MM-DD; only if the person gave a date"`
 	Priority  *int     `json:"priority,omitempty" jsonschema:"1 (urgent) to 4 (low); only if the person gave one"`
 	Assignees []string `json:"assignees,omitempty" jsonschema:"names from list_people; leave out to assign it to the person you act for"`
+	Expected  *float64 `json:"expected_hours,omitempty" jsonschema:"hours it should take, such as 2.5; only if the person gave them"`
 }
 
 type taskRef struct {
@@ -238,8 +242,12 @@ func (s *service) addTask(ctx context.Context, u *core.User, in taskInput) (any,
 	if err != nil {
 		return nil, err
 	}
+	expected, err := minutesOf(in.Expected)
+	if err != nil {
+		return nil, err
+	}
 	return s.create(ctx, u, in.Priority, in.Assignees,
-		store.NewTask{Title: in.Title, Body: in.Description, DueDate: in.DueDate, ProjectID: project})
+		store.NewTask{Title: in.Title, Body: in.Description, DueDate: in.DueDate, ProjectID: project, Expected: expected})
 }
 
 var keyRE = regexp.MustCompile(`(?i)^\s*UP-([1-9][0-9]{0,17})\s*$`)
@@ -253,12 +261,27 @@ func (s *service) addSubtask(ctx context.Context, u *core.User, in subtaskInput)
 	if err != nil {
 		return nil, store.InputError("Give the parent task's key, such as UP-12.")
 	}
+	expected, err := minutesOf(in.Expected)
+	if err != nil {
+		return nil, err
+	}
 	out, err := s.create(ctx, u, in.Priority, in.Assignees,
-		store.NewTask{Title: in.Title, DueDate: in.DueDate, ParentID: parent})
+		store.NewTask{Title: in.Title, DueDate: in.DueDate, ParentID: parent, Expected: expected})
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, store.InputError("There is no task " + core.Key(parent) + ", or you cannot see it.")
 	}
 	return out, err
+}
+
+// minutesOf is the expected effort in minutes; nil is none.
+func minutesOf(hours *float64) (int, error) {
+	if hours == nil {
+		return 0, nil
+	}
+	if !(*hours >= 0 && *hours <= dates.MaxSpan/60) {
+		return 0, store.InputError("Expected hours is a number such as 2.5.")
+	}
+	return int(math.Round(*hours * 60)), nil
 }
 
 // create adds a task for u, marked as made by Claude.

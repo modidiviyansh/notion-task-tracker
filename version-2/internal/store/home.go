@@ -29,12 +29,17 @@ type LaneTask struct {
 	Subtasks      int
 	SubtasksDone  int
 	Picked        bool
+	// Expected effort and time logged, in minutes, as on Task.
+	Expected, Minutes int
 
 	Overdue     bool
 	DaysLate    int
 	DueLabel    string // "2 days late", "Today", "Mon", "5 Jan", or ""
 	RepeatLabel string // "↻ daily", "↻ weekdays", "↻ weekly", "↻ monthly", or ""
 }
+
+// Over reports more time logged than was expected.
+func (t LaneTask) Over() bool { return t.Expected > 0 && t.Minutes > t.Expected }
 
 // Key is "UP-12".
 func (t LaneTask) Key() string { return core.Key(t.ID) }
@@ -358,14 +363,14 @@ func (s *Store) loadLaneTasks(ctx context.Context, u *core.User, ids []int64, to
 	err := s.each(ctx, `SELECT t.id, t.title, t.status, t.priority, COALESCE(t.due_date,''), t.repeat,
 			COALESCE(t.project_id,0), COALESCE(pr.name,''),
 			COALESCE(t.parent_id,0), COALESCE(pt.title,''),
-			CASE WHEN pt.id IS NULL THEN 0 ELSE `+parentVis+` END
+			CASE WHEN pt.id IS NULL THEN 0 ELSE `+parentVis+` END, t.expected_minutes
 		FROM tasks t
 		LEFT JOIN projects pr ON pr.id = t.project_id
 		LEFT JOIN tasks pt ON pt.id = t.parent_id
 		WHERE t.id IN (`+in+`) AND `+vis, slices.Concat(parentArgs, idArgs, visArgs), func(r *sql.Rows) error {
 		var t LaneTask
 		if err := r.Scan(&t.ID, &t.Title, &t.Status, &t.Priority, &t.DueDate, &t.Repeat,
-			&t.ProjectID, &t.ProjectName, &t.ParentID, &t.ParentTitle, &t.ParentVisible); err != nil {
+			&t.ProjectID, &t.ProjectName, &t.ParentID, &t.ParentTitle, &t.ParentVisible, &t.Expected); err != nil {
 			return err
 		}
 		t.DueLabel, t.Overdue, t.DaysLate = formatHomeDue(t.DueDate, today, now)
@@ -377,16 +382,23 @@ func (s *Store) loadLaneTasks(ctx context.Context, u *core.User, ids []int64, to
 		return nil, err
 	}
 
-	err = s.each(ctx, `SELECT parent_id, count(*), sum(status = 'done') FROM tasks
+	own := make(map[int64]bool, len(byID))
+	for id, t := range byID {
+		own[id] = t.Expected > 0
+	}
+	err = s.each(ctx, `SELECT parent_id, count(*), sum(status = 'done'), sum(expected_minutes) FROM tasks
 		WHERE parent_id IN (`+in+`) AND status <> 'archived' GROUP BY parent_id`, idArgs,
 		func(r *sql.Rows) error {
 			var id int64
-			var all, done int
-			if err := r.Scan(&id, &all, &done); err != nil {
+			var all, done, expected int
+			if err := r.Scan(&id, &all, &done, &expected); err != nil {
 				return err
 			}
 			if t, ok := byID[id]; ok {
 				t.Subtasks, t.SubtasksDone = all, done
+				if !own[id] {
+					t.Expected = expected
+				}
 				byID[id] = t
 			}
 			return nil
@@ -407,6 +419,30 @@ func (s *Store) loadLaneTasks(ctx context.Context, u *core.User, ids []int64, to
 			}
 			if t, ok := byID[id]; ok {
 				t.Assignees = append(t.Assignees, p)
+				byID[id] = t
+			}
+			return nil
+		})
+	if err != nil {
+		return nil, err
+	}
+
+	logged, args := "", slices.Concat(idArgs, idArgs)
+	if !u.IsLead() {
+		logged, args = `WHERE e.user_id = ?`, append(args, u.ID)
+	}
+	err = s.each(ctx, `SELECT x.root, sum(e.minutes) FROM (
+			SELECT id AS root, id FROM tasks WHERE id IN (`+in+`)
+			UNION ALL SELECT parent_id, id FROM tasks WHERE parent_id IN (`+in+`)
+		) x JOIN time_entries e ON e.task_id = x.id `+logged+` GROUP BY x.root`, args,
+		func(r *sql.Rows) error {
+			var id int64
+			var minutes int
+			if err := r.Scan(&id, &minutes); err != nil {
+				return err
+			}
+			if t, ok := byID[id]; ok {
+				t.Minutes = minutes
 				byID[id] = t
 			}
 			return nil

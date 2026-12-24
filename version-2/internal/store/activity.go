@@ -16,6 +16,7 @@ import (
 type Comment struct {
 	ID, TaskID, UserID int64
 	Author             string
+	Kind               string // one of core.CommentKinds
 	Body               string
 	CreatedAt          string
 }
@@ -30,8 +31,8 @@ func (s *Store) Comments(ctx context.Context, u *core.User, taskID int64, page i
 	}
 	page = min(max(page, 1), 100000)
 	comments, err = collect(ctx, s.app.RDB, func(r *sql.Rows, c *Comment) error {
-		return r.Scan(&c.ID, &c.TaskID, &c.UserID, &c.Author, &c.Body, &c.CreatedAt)
-	}, `SELECT c.id, c.task_id, c.user_id, p.name, c.body, c.created_at FROM comments c
+		return r.Scan(&c.ID, &c.TaskID, &c.UserID, &c.Author, &c.Kind, &c.Body, &c.CreatedAt)
+	}, `SELECT c.id, c.task_id, c.user_id, p.name, c.kind, c.body, c.created_at FROM comments c
 		JOIN users p ON p.id = c.user_id WHERE c.task_id = ? ORDER BY c.id DESC LIMIT ? OFFSET ?`,
 		taskID, core.PageSize+1, (page-1)*core.PageSize)
 	if len(comments) > core.PageSize {
@@ -41,10 +42,22 @@ func (s *Store) Comments(ctx context.Context, u *core.User, taskID int64, page i
 	return comments, older, err
 }
 
-// AddComment comments on a visible task.
+// AddComment posts a plain update on a visible task.
 func (s *Store) AddComment(ctx context.Context, u *core.User, taskID int64, body string) (int64, error) {
+	return s.AddCommentOfKind(ctx, u, taskID, "", body)
+}
+
+// AddCommentOfKind comments on a visible task. kind is one of core.CommentKinds;
+// "" is a plain update.
+func (s *Store) AddCommentOfKind(ctx context.Context, u *core.User, taskID int64, kind, body string) (int64, error) {
 	if !writer(u) {
 		return 0, ErrForbidden
+	}
+	if kind == "" {
+		kind = core.CommentKinds[0]
+	}
+	if !slices.Contains(core.CommentKinds, kind) {
+		return 0, InputError("Pick a comment type from the list.")
 	}
 	body = strings.TrimSpace(cleanText(body))
 	if body == "" {
@@ -61,8 +74,8 @@ func (s *Store) AddComment(ctx context.Context, u *core.User, taskID int64, body
 			return ErrNotFound
 		}
 		now := core.Stamp(s.app.Now())
-		res, err := tx.ExecContext(ctx, `INSERT INTO comments (task_id, user_id, body, created_at) VALUES (?,?,?,?)`,
-			taskID, u.ID, body, now)
+		res, err := tx.ExecContext(ctx, `INSERT INTO comments (task_id, user_id, kind, body, created_at) VALUES (?,?,?,?,?)`,
+			taskID, u.ID, kind, body, now)
 		if err != nil {
 			return err
 		}

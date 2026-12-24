@@ -52,7 +52,7 @@ func TestUpgradeKeepsData(t *testing.T) {
 			t.Fatal(err)
 		}
 		for query, want := range map[string]string{
-			`PRAGMA user_version`:                           "4",
+			`PRAGMA user_version`:                           "5",
 			`PRAGMA integrity_check`:                        "ok",
 			`SELECT count(*) FROM pragma_foreign_key_check`: "0",
 			`SELECT group_concat(name || ' ' || role || ' ' || active || ' ' || is_manager, ', ' ORDER BY id) FROM users`:                     "Asha Admin admin 1 0, Mira Member member 0 0",
@@ -129,7 +129,7 @@ func TestUpgradeFromV2KeepsData(t *testing.T) {
 			t.Fatal(err)
 		}
 		for query, want := range map[string]string{
-			`PRAGMA user_version`:                           "4",
+			`PRAGMA user_version`:                           "5",
 			`PRAGMA integrity_check`:                        "ok",
 			`SELECT count(*) FROM pragma_foreign_key_check`: "0",
 			`SELECT group_concat(name || ' ' || role || ' ' || is_manager, ', ' ORDER BY id) FROM users`:       "Asha Admin admin 0, Sam Lead member 1, Mira Member member 0",
@@ -202,7 +202,7 @@ func TestUpgradeFromV3KeepsData(t *testing.T) {
 			t.Fatal(err)
 		}
 		for query, want := range map[string]string{
-			`PRAGMA user_version`:                           "4",
+			`PRAGMA user_version`:                           "5",
 			`PRAGMA integrity_check`:                        "ok",
 			`SELECT count(*) FROM pragma_foreign_key_check`: "0",
 			`SELECT title || '|' || repeat || '|' || COALESCE(repeat_next, 0) FROM tasks WHERE id = 7`:         "Order the banners||0",

@@ -210,6 +210,10 @@ type newData struct {
 }
 
 func (f *feature) renderNew(w http.ResponseWriter, r *http.Request, u *core.User, form taskForm, problems []string) {
+	// A main task is not added as Done, so the menu does not offer it.
+	if form.ParentID == 0 && form.Status == "done" {
+		form.Status = "todo"
+	}
 	d := newData{Form: form, WasAssignees: joinIDs(form.Assignees), Problems: problems}
 	var err error
 	if form.ParentID != 0 {

@@ -378,7 +378,7 @@
     return true;
   }
 
-  // Show a 409 confirm prompt (open subtasks / hand on) inside the panel.
+  // Show a confirm prompt (hours to log, open subtasks, hand on) inside the panel.
   function handleConfirmSwap(confirmBtn) {
     var card = confirmBtn.closest("section");
     if (!card || !panel) return false;
@@ -630,7 +630,7 @@
   document.addEventListener("updesk:swap", function (e) {
     linkifyFlashes();
     if (!isOpen()) return;
-    var confirmBtn = document.querySelector('#main form button[name="anyway"]');
+    var confirmBtn = document.querySelector('#main [data-finish], #main form button[name="anyway"]');
     if (confirmBtn && handleConfirmSwap(confirmBtn)) return;
     var detail = (e && e.detail) || {};
     var errFlash = document.querySelector("#main > .flash.flash-error");

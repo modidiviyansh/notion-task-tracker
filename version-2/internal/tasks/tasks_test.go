@@ -137,9 +137,7 @@ func TestPagesRender(t *testing.T) {
 	id := e.add(e.Member, store.NewTask{Title: "Order banners", DueDate: "2026-03-05", Priority: 1})
 	e.add(e.Member, store.NewTask{Title: "Proof the flyer", ParentID: id, DueDate: "2026-03-12"})
 	shipped := e.add(e.Member, store.NewTask{Title: "Send invoice", DueDate: "2026-03-09"})
-	if err := e.s.SetStatus(context.Background(), e.Member, shipped, "done"); err != nil {
-		t.Fatal(err)
-	}
+	e.Finish(shipped)
 	e.add(e.Admin, store.NewTask{Title: "Unclaimed thing", Assignees: []int64{}})
 
 	for _, u := range []*core.User{e.Admin, e.Member} {

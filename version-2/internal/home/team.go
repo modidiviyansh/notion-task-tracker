@@ -27,11 +27,12 @@ type askedLeave struct {
 	AlsoAwayThen string // names, or ""
 }
 
+// sentWeek is one person's submitted days in one week, decided together.
 type sentWeek struct {
-	UserID      int64
-	Name, Week  string
-	SubmittedAt string
-	Minutes     int
+	UserID        int64
+	Name, Week    string
+	SubmittedAt   string // the latest of the days
+	Days, Minutes int
 }
 
 type teamLane struct {
@@ -180,23 +181,28 @@ func (h *handler) askedLeave(ctx context.Context, u *core.User) (out []askedLeav
 	return out, total, rows.Err()
 }
 
-// sentWeeks is the submitted weeks u may decide.
+// sentWeeks is the weeks with submitted days that u may decide.
 func (h *handler) sentWeeks(ctx context.Context, u *core.User) (out []sentWeek, total int, err error) {
 	may, args := core.Decides(u, "p")
-	rows, err := h.app.RDB.QueryContext(ctx, `SELECT s.user_id, p.name, s.week_start, s.submitted_at,
-			(SELECT COALESCE(sum(e.minutes),0) FROM time_entries e
-				WHERE e.user_id = s.user_id AND e.day BETWEEN s.week_start AND date(s.week_start, '+6 days')),
+	rows, err := h.app.RDB.QueryContext(ctx, `SELECT w.user_id, p.name, w.week, w.submitted_at, w.days,
+			(SELECT COALESCE(sum(t.minutes),0) FROM all_time t
+				WHERE t.user_id = w.user_id AND t.day BETWEEN w.week AND date(w.week, '+6 days')
+					AND EXISTS (SELECT 1 FROM diary_days d
+						WHERE d.user_id = t.user_id AND d.day = t.day AND d.status = 'submitted')),
 			count(*) OVER ()
-		FROM timesheets s JOIN users p ON p.id = s.user_id
-		WHERE s.status = 'submitted' AND `+may+`
-		ORDER BY s.week_start, p.name COLLATE NOCASE, s.user_id LIMIT ?`, append(args, deskRequests)...)
+		FROM (SELECT user_id, date(day, 'weekday 0', '-6 days') AS week,
+				COALESCE(max(submitted_at), '') AS submitted_at, count(*) AS days
+			FROM diary_days WHERE status = 'submitted' GROUP BY user_id, week) w
+		JOIN users p ON p.id = w.user_id
+		WHERE `+may+`
+		ORDER BY w.week, p.name COLLATE NOCASE, w.user_id LIMIT ?`, append(args, deskRequests)...)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var s sentWeek
-		if err := rows.Scan(&s.UserID, &s.Name, &s.Week, &s.SubmittedAt, &s.Minutes, &total); err != nil {
+		if err := rows.Scan(&s.UserID, &s.Name, &s.Week, &s.SubmittedAt, &s.Days, &s.Minutes, &total); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, s)

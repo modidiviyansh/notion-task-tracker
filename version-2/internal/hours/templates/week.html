@@ -7,76 +7,32 @@
   {{if .User.IsLead}}<div class="row"><a class="btn" href="/hours/approvals">Approvals{{if .User.IsAdmin}} and export{{end}}{{if $d.Waiting}} <span class="pill pill-warn">{{$d.Waiting}}</span>{{end}}</a></div>{{end}}
 </header>
 
-<nav class="tabs" aria-label="Hours views">
-  <a href="/hours">Day</a>
-  <a href="/hours?week={{$d.Week}}" aria-current="page">Week</a>
-</nav>
+{{template "hourstabs" dict "At" "week" "Week" $d.Week "Lead" .User.IsLead}}
 
-{{with $d.Typed.Error}}<p class="flash flash-error" role="alert">{{.}}</p>{{end}}
-
-{{range $d.SentBack}}<p class="flash flash-error">The week of {{date .}} was sent back. <a href="/hours?week={{.}}">Fix it</a></p>{{end}}
+{{range $d.SentBack}}<p class="flash flash-error">{{weekday .}} {{date .}} was sent back. <a href="/hours?day={{.}}">Fix it</a></p>{{end}}
 
 <div class="toolbar-row">
   <a class="btn btn-sm" href="/hours?week={{$d.Prev}}">Previous</a>
   <strong class="mono">{{date $d.Week}} to {{date $d.End}}</strong>
   <a class="btn btn-sm" href="/hours?week={{$d.Next}}">Next</a>
-  <span class="pill{{if eq $d.Sheet.Status "approved"}} pill-ok{{else if eq $d.Sheet.Status "submitted"}} pill-info{{else if eq $d.Sheet.Status "rejected"}} pill-bad{{end}}">{{sheetLabel $d.Sheet.Status}}</span>
 </div>
-
-{{if eq $d.Sheet.Status "rejected"}}<p class="flash flash-error">Sent back: {{$d.Sheet.Note}}</p>{{end}}
 
 <section class="card">
   <div class="table-wrap"><table class="table">
-    <thead><tr>{{range $d.Days}}<th class="right">{{if le .Day $d.Today}}<a href="/hours?day={{.Day}}">{{weekday .Day}}<br>{{date .Day}}</a>{{else}}{{weekday .Day}}<br>{{date .Day}}{{end}}</th>{{end}}<th class="right">Total</th></tr></thead>
-    <tbody><tr>{{range $d.Days}}<td class="num">{{if .Minutes}}{{duration .Minutes}}{{else}}<span class="muted">0</span>{{end}}</td>{{end}}<td class="num"><strong>{{duration $d.Total}}</strong></td></tr></tbody>
+    <thead><tr><th>Day</th><th>State</th><th class="right">Time</th></tr></thead>
+    <tbody>
+    {{range $d.Days}}<tr>
+      <td class="nowrap mono">{{if le .Day $d.Today}}<a href="/hours?day={{.Day}}">{{weekday .Day}} {{date .Day}}</a>{{else}}{{weekday .Day}} {{date .Day}}{{end}}</td>
+      <td>{{if or .Minutes (ne .Status "draft")}}{{template "daypill" .Status}}{{end}}{{if eq .Status "sent_back"}} <span class="muted">{{.Note}}</span>{{end}}</td>
+      <td class="num">{{if .Minutes}}{{duration .Minutes}}{{else}}<span class="muted">0</span>{{end}}</td>
+    </tr>{{end}}
+    <tr><td><strong>Total</strong></td><td></td><td class="num"><strong>{{duration $d.Total}}</strong></td></tr>
+    </tbody>
   </table></div>
 </section>
-
-{{if $d.Sheet.Locked}}
-<p class="muted">This week is locked.</p>
-{{else if gt $d.Week $d.Today}}
-<p class="muted">This week has not started yet.</p>
-{{end}}
-{{if or $d.Typed.Error (and (not $d.Sheet.Locked) (le $d.Week $d.Today))}}
-<section class="card">
-  <h2 class="card-title">Add time</h2>
-  <form method="post" action="/hours" class="form-row">
-    {{with $d.Typed.Back}}<input type="hidden" name="next" value="{{.}}">{{end}}
-    <label class="field">Task
-      <select name="task_id" required>
-        <option value="">Choose a task</option>
-        {{range $d.Tasks}}<option value="{{.ID}}"{{if eq .ID $d.Picked}} selected{{end}}>{{taskkey .ID}} {{.Title}}</option>{{end}}
-      </select>
-    </label>
-    <label class="field">Day <input type="date" name="day" value="{{$d.Day}}" max="{{$d.Today}}" required></label>
-    <label class="field">Hours <input type="text" name="hours" value="{{$d.Typed.Hours}}" required maxlength="5" inputmode="decimal" placeholder="1.5 or 1:30" autocomplete="off"></label>
-    <label class="field">Note <input type="text" name="note" value="{{$d.Typed.Note}}" maxlength="500" autocomplete="off"></label>
-    <button class="btn btn-primary">Log time</button>
-  </form>
-  <p class="hint">Task not listed? Log the time from its own page.</p>
-</section>
-{{end}}
 
 <section class="card">
   <h2 class="card-title">My entries</h2>
-  {{if $d.Entries}}
-  <div class="table-wrap"><table class="table">
-    <thead><tr><th>Day</th><th>Task</th><th>Note</th><th class="right">Time</th><th><span class="sr-only">Actions</span></th></tr></thead>
-    <tbody>
-    {{range $d.Entries}}<tr>
-      <td class="nowrap mono"><a href="/hours?day={{.Day}}">{{weekday .Day}} {{date .Day}}</a></td>
-      <td>{{if .Seen}}<a href="/tasks/{{.TaskID}}"><span class="key">{{taskkey .TaskID}}</span> {{.Title}}</a>{{else}}<span class="muted">A task no longer shared with you</span>{{end}}</td>
-      <td>{{.Note}}</td>
-      <td class="num">{{duration .Minutes}}</td>
-      <td class="right"><div class="row end">{{if not $d.Sheet.Locked}}{{if .Seen}}<a class="btn btn-sm btn-ghost" href="/hours?day={{.Day}}">Edit</a>{{end}}<form method="post" action="/hours/{{.ID}}/delete"><button class="btn btn-sm btn-ghost" data-confirm="Remove this entry?">Remove</button></form>{{end}}</div></td>
-    </tr>{{end}}
-    </tbody>
-  </table></div>
-  {{template "pager" $d.Pager}}
-  {{else}}<div class="empty"><p>Nothing logged this week yet.</p></div>{{end}}
-  {{if $d.CanSubmit}}<form method="post" action="/hours/submit" class="row end">
-    <input type="hidden" name="week" value="{{$d.Week}}">
-    <button class="btn btn-primary" data-confirm="Submit this week? It will be locked.">Submit week</button>
-  </form>{{end}}
+  {{template "hoursentries" $d}}
 </section>
 {{end}}

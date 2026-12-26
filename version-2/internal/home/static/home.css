@@ -144,6 +144,26 @@
 }
 .give-choice:hover { background: var(--surface-2); }
 
+/* Diary reminder on My day */
+.diary-dues { display: grid; gap: 8px; margin-bottom: 16px; }
+.diary-due {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--gold);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
+}
+.diary-due span { min-width: 0; overflow-wrap: anywhere; }
+.diary-due a { white-space: nowrap; }
+.diary-due.is-sent-back { border-left-color: var(--bad); }
+
 /* Lanes */
 .lanes {
   display: grid;

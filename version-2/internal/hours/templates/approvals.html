@@ -6,13 +6,13 @@
 <section class="card">
   {{if .Data.Weeks}}
   <div class="table-wrap"><table class="table">
-    <thead><tr><th>Person</th><th>Week of</th><th>Submitted</th><th class="right">Entries</th><th class="right">Time</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <thead><tr><th>Person</th><th>Week of</th><th>Last submitted</th><th class="right">Days</th><th class="right">Time</th><th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
     {{range .Data.Weeks}}<tr>
       <td><span class="person">{{template "avatar" .Name}} {{.Name}}</span></td>
       <td class="mono nowrap">{{date .Week}}</td>
       <td class="mono nowrap">{{datetime .SubmittedAt}}</td>
-      <td class="num">{{.Entries}}</td>
+      <td class="num">{{.Days}}</td>
       <td class="num">{{duration .Minutes}}</td>
       <td class="right"><div class="row end">
         <a class="btn btn-sm" href="/hours/approvals/{{.UserID}}/{{.Week}}">Review</a>
@@ -25,7 +25,7 @@
     </tbody>
   </table></div>
   {{template "pager" .Data.Pager}}
-  {{else}}<div class="empty"><p>All caught up. No weeks are waiting.</p></div>{{end}}
+  {{else}}<div class="empty"><p>All caught up. No days are waiting.</p></div>{{end}}
 </section>
 
 {{if .User.IsAdmin}}<section class="card">

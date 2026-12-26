@@ -57,11 +57,18 @@
   {{template "pager" .Pager}}
 </section>
 
-<section class="card">
-  <h2 class="card-title">Hours per project</h2>
-  <p class="hint">The last {{$.Data.Weeks}} weeks.</p>
-  {{if .Projects.Total}}{{template "bars" .Projects}}{{else}}<p class="muted">No hours logged yet.</p>{{end}}
-</section>
+<div class="grid grid-2">
+  <section class="card">
+    <h2 class="card-title">Hours per project</h2>
+    <p class="hint">The last {{$.Data.Weeks}} weeks. Meetings and other time count when they name a project.</p>
+    {{if .Projects.Total}}{{template "bars" .Projects}}{{else}}<p class="muted">No hours logged yet.</p>{{end}}
+  </section>
+  <section class="card">
+    <h2 class="card-title">Time in meetings</h2>
+    <p class="hint">Standups and meetings as a share of all hours, week by week.</p>
+    {{if .Meetings.Total}}{{template "bars" .Meetings}}{{else}}<p class="muted">No hours logged yet.</p>{{end}}
+  </section>
+</div>
 
 <h2 class="own-title">Your <em>own.</em></h2>
 {{end}}
@@ -82,7 +89,7 @@
   </section>
   <section class="card">
     <h2 class="card-title">Hours by task</h2>
-    <p class="hint">The last {{$.Data.Weeks}} weeks.</p>
+    <p class="hint">The last {{$.Data.Weeks}} weeks. Task time only.</p>
     {{if .Tasks.Total}}{{template "bars" .Tasks}}{{else}}<p class="muted">Nothing logged yet.</p>{{end}}
   </section>
 </div>

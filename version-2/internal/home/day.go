@@ -19,10 +19,13 @@ type dayData struct {
 	Lanes             []store.TimeLane
 	Open, Late, Today int // over every page
 
-	Week       []weekDay
-	Minutes    int
-	Submission string // this week's timesheet: "", submitted, approved or rejected
-	Away       []away
+	Due []diaryDue // diary days still to submit
+
+	Week           []weekDay
+	Minutes        int
+	Submission     string // this week's days: "", sent_back, submitted or approved
+	SubmissionDays int    // how many days are in that state
+	Away           []away
 }
 
 func (h *handler) myDay(ctx context.Context, u *core.User, now time.Time, page int) (d dayData, more bool, err error) {
@@ -35,6 +38,9 @@ func (h *handler) myDay(ctx context.Context, u *core.User, now time.Time, page i
 	d.Late = home.Late
 	d.Today = home.Today
 	more = home.More
+	if d.Due, err = h.diaryDue(ctx, u, now); err != nil {
+		return d, false, err
+	}
 	if err = h.week(ctx, u, now, &d); err != nil {
 		return d, false, err
 	}

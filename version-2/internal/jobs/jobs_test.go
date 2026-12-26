@@ -27,9 +27,16 @@ func ist(env *coretest.Env, day, hour, minute int) time.Time {
 
 func add(t *testing.T, env *coretest.Env, n store.NewTask) int64 {
 	t.Helper()
+	finish := n.Status == "done"
+	if finish {
+		n.Status = ""
+	}
 	id, err := store.New(env.App).Create(context.Background(), env.Admin, n)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if finish {
+		env.Finish(id)
 	}
 	return id
 }

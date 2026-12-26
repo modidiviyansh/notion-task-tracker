@@ -66,8 +66,9 @@ func fixture(t *testing.T) (*coretest.Env, *handler) {
 	web := env.AddProject("Website")
 	slip := task(t, env, mira, store.NewTask{Title: "mira-slipping", DueDate: "2026-12-01", Priority: 1, ProjectID: web})
 	open := task(t, env, mira, store.NewTask{Title: "mira-open"})
-	ontime := task(t, env, mira, store.NewTask{Title: "mira-ontime", Status: "done", DueDate: "2026-12-30"})
-	task(t, env, mira, store.NewTask{Title: "mira-late", Status: "done", DueDate: "2026-12-01"})
+	ontime := task(t, env, mira, store.NewTask{Title: "mira-ontime", DueDate: "2026-12-30"})
+	env.Finish(ontime)
+	env.Finish(task(t, env, mira, store.NewTask{Title: "mira-late", DueDate: "2026-12-01"}))
 	theirs := task(t, env, omar, store.NewTask{Title: "omar-private", DueDate: "2026-12-01", Priority: 2})
 	task(t, env, env.Admin, store.NewTask{Title: "ownerless", Assignees: []int64{}})
 	// Created by Mira for Omar: visible to her, but not her own work.
@@ -262,5 +263,62 @@ func TestTeamManagerSeesTheTeam(t *testing.T) {
 		if !strings.Contains(page, s) {
 			t.Errorf("missing %q", s)
 		}
+	}
+}
+
+func TestMeetingsCount(t *testing.T) {
+	env, h := fixture(t)
+	web := int64(0)
+	if err := env.RDB.QueryRow(`SELECT id FROM projects WHERE name = 'Website'`).Scan(&web); err != nil {
+		t.Fatal(err)
+	}
+	other := func(u *core.User, day, kind string, project any, minutes int) {
+		exec(t, env, `INSERT INTO other_time (user_id, day, kind, project_id, minutes, note, created_at)
+			VALUES (?,?,?,?,?,'talked',?)`, u.ID, day, kind, project, minutes, core.Stamp(now))
+	}
+	other(env.Member, "2026-12-21", "standup", nil, 15)
+	other(env.Member, "2026-12-22", "meeting", web, 60)
+	other(env.Member, "2026-12-15", "other", web, 30) // not a meeting
+	other(env.Member, "2026-11-01", "meeting", web, 600)
+	other(env.Other, "2026-12-22", "meeting", nil, 25)
+
+	p, err := h.personal(ctx, env.Member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"2 Nov=45", "9 Nov=0", "16 Nov=0", "23 Nov=0", "30 Nov=0", "7 Dec=0", "14 Dec=60", "This week=150"}
+	if got := values(p.Weeks); !slices.Equal(got, want) {
+		t.Errorf("own weeks: %v", got)
+	}
+	// Hours per task stays task time.
+	want = []string{"mira-slipping=60", "mira-ontime=45", "mira-open=30", "Other tasks=15"}
+	if got := values(p.Tasks); !slices.Equal(got, want) {
+		t.Errorf("tasks: %v", got)
+	}
+
+	d, err := h.team(ctx, env.Admin, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := d.People[1]; m.Week != 150 || m.Window != 255 {
+		t.Errorf("mira: %+v", m)
+	}
+	want = []string{"No project=590", "Website=150"}
+	if got := values(d.Projects); !slices.Equal(got, want) {
+		t.Errorf("projects: %v", got)
+	}
+	// 14 Dec: 0 of 60. This week: 15+60+25 of 150+525.
+	want = []string{"2 Nov=0", "9 Nov=0", "16 Nov=0", "23 Nov=0", "30 Nov=0", "7 Dec=0", "14 Dec=0", "This week=15"}
+	if got := values(d.Meetings); !slices.Equal(got, want) {
+		t.Errorf("meetings: %v", got)
+	}
+	page := env.Get(env.Admin, "/analytics").Body.String()
+	for _, s := range []string{"Time in meetings", `title="This week: 15%, 1h 40m of 11h 15m"`, `title="9 Nov: 0%, nothing logged"`} {
+		if !strings.Contains(page, s) {
+			t.Errorf("missing %q", s)
+		}
+	}
+	if page = env.Get(env.Member, "/analytics").Body.String(); strings.Contains(page, "Time in meetings") {
+		t.Error("a member sees the team's meetings")
 	}
 }

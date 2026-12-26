@@ -15,6 +15,15 @@
       </div>
     </li>{{end}}
   </ul>
+  {{else if eq .Kind "hours"}}
+  <h1>Hours <em>missing.</em></h1>
+  <p class="flash flash-error" role="alert">These have no hours yet, so nothing was changed: {{range $i, $t := .Tasks}}{{if $i}}, {{end}}{{$t.Task.Key}}{{end}}.</p>
+  <ul class="list">
+    {{range .Tasks}}<li class="list-row">
+      <span class="grow"><span class="key">{{.Task.Key}}</span> <a href="/tasks/{{.Task.ID}}">{{.Task.Title}}</a></span>
+      <a class="btn btn-sm" href="/tasks/{{.Task.ID}}/finish?next={{$.Data.Cancel}}">Log and finish</a>
+    </li>{{end}}
+  </ul>
   {{else}}
   <h1>Hand them <em>on?</em></h1>
   <p>These tasks will leave your list{{if .To}} and go to {{.To}}{{end}}. You will not see them after that, so you cannot undo those. Nothing has changed yet.</p>
@@ -22,11 +31,15 @@
     {{range .Tasks}}<li class="list-row"><span class="key">{{.Task.Key}}</span> {{.Task.Title}}</li>{{end}}
   </ul>
   {{end}}
+  {{if eq .Kind "hours"}}
+  <div class="row"><a class="btn" href="{{.Cancel}}" autofocus>Back</a></div>
+  {{else}}
   <form class="row" method="post" action="{{.Action}}">
     {{template "send-again" .Fields}}
     <button class="btn btn-primary" name="anyway" value="1">{{if eq .Kind "finish"}}Finish anyway{{else if .To}}Hand them on{{else}}Remove me{{end}}</button>
     <a class="btn" href="{{.Cancel}}" autofocus>Cancel</a>
   </form>
+  {{end}}
 </section>
 {{end}}
 {{end}}

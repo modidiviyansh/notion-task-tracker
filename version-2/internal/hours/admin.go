@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"updesk/internal/core"
+	"updesk/internal/store"
 )
 
 type waiting struct {
@@ -17,8 +18,8 @@ type waiting struct {
 	Name        string
 	Week        string
 	SubmittedAt string
+	Days        int
 	Minutes     int
-	Entries     int
 }
 
 type queueData struct {
@@ -27,18 +28,19 @@ type queueData struct {
 	From, To string // what the export form starts with
 }
 
+// queue is one row per person and week that has submitted days.
 func (h *handler) queue(w http.ResponseWriter, r *http.Request, u *core.User) {
 	today := h.app.Today()
 	d := queueData{From: today[:8] + "01", To: today}
 	may, args := core.Decides(u, "p")
-	rows, err := h.app.RDB.QueryContext(r.Context(), `SELECT s.user_id, p.name, s.week_start, s.submitted_at,
-			COALESCE(sum(e.minutes),0), count(e.id)
-		FROM timesheets s
-		JOIN users p ON p.id = s.user_id
-		LEFT JOIN time_entries e ON e.user_id = s.user_id AND e.day BETWEEN s.week_start AND date(s.week_start, '+6 days')
-		WHERE s.status = 'submitted' AND `+may+`
-		GROUP BY s.user_id, s.week_start
-		ORDER BY s.week_start, p.name COLLATE NOCASE, s.user_id
+	rows, err := h.app.RDB.QueryContext(r.Context(), `SELECT d.user_id, p.name,
+			date(d.day, 'weekday 0', '-6 days') AS week, max(d.submitted_at), count(*),
+			COALESCE(sum((SELECT sum(a.minutes) FROM all_time a WHERE a.user_id = d.user_id AND a.day = d.day)), 0)
+		FROM diary_days d
+		JOIN users p ON p.id = d.user_id
+		WHERE d.status = 'submitted' AND `+may+`
+		GROUP BY d.user_id, week
+		ORDER BY week, p.name COLLATE NOCASE, d.user_id
 		LIMIT ? OFFSET ?`, append(args, core.PageSize+1, (core.PageNumber(r)-1)*core.PageSize)...)
 	if err != nil {
 		h.app.ServerError(w, r, err)
@@ -47,7 +49,7 @@ func (h *handler) queue(w http.ResponseWriter, r *http.Request, u *core.User) {
 	defer rows.Close()
 	for rows.Next() {
 		var x waiting
-		if err := rows.Scan(&x.UserID, &x.Name, &x.Week, &x.SubmittedAt, &x.Minutes, &x.Entries); err != nil {
+		if err := rows.Scan(&x.UserID, &x.Name, &x.Week, &x.SubmittedAt, &x.Days, &x.Minutes); err != nil {
 			h.app.ServerError(w, r, err)
 			return
 		}
@@ -66,6 +68,9 @@ type reviewData struct {
 	weekData
 	UserID      int64
 	Name        string
+	SubmittedAt string // the latest among the submitted days, "" if none
+	CanApprove  bool
+	CanSendBack bool
 	Fix, Reason string // why sending back was refused, and the reason typed
 }
 
@@ -75,6 +80,12 @@ func target(r *http.Request) (user int64, week string, ok bool) {
 	day, ok := parseDay(week)
 	return user, week, ok && user > 0 && core.Day(monday(day)) == week
 }
+
+// decisionState is what a decision on a week is checked against.
+const decisionState = `SELECT count(*),
+		COALESCE(sum(status = 'submitted'), 0), COALESCE(sum(status = 'approved'), 0),
+		COALESCE(max(CASE WHEN status = 'submitted' THEN submitted_at END), '')
+	FROM diary_days WHERE user_id = ? AND day BETWEEN ? AND date(?, '+6 days')`
 
 func (h *handler) review(w http.ResponseWriter, r *http.Request, u *core.User) {
 	user, week, ok := target(r)
@@ -86,15 +97,21 @@ func (h *handler) review(w http.ResponseWriter, r *http.Request, u *core.User) {
 }
 
 func (h *handler) renderReview(w http.ResponseWriter, r *http.Request, u *core.User, user int64, week string, d reviewData, status int) {
+	ctx := r.Context()
 	d.UserID = user
 	may, args := core.Decides(u, "p")
-	err := h.app.RDB.QueryRowContext(r.Context(), `SELECT p.name FROM timesheets s JOIN users p ON p.id = s.user_id
-		WHERE s.user_id = ? AND s.week_start = ? AND `+may, append([]any{user, week}, args...)...).Scan(&d.Name)
+	err := h.app.RDB.QueryRowContext(ctx, `SELECT p.name FROM users p WHERE p.id = ? AND `+may,
+		append([]any{user}, args...)...).Scan(&d.Name)
 	if errors.Is(err, sql.ErrNoRows) {
 		h.app.NotFound(w, r, u)
 		return
 	}
+	var days, submitted, approved int
 	if err == nil {
+		err = h.app.RDB.QueryRowContext(ctx, decisionState, user, week, week).Scan(&days, &submitted, &approved, &d.SubmittedAt)
+	}
+	if err == nil {
+		d.CanApprove, d.CanSendBack = submitted > 0, submitted+approved > 0
 		start, _ := parseDay(week)
 		d.weekData, err = h.loadWeek(r, u, user, start)
 	}
@@ -105,10 +122,11 @@ func (h *handler) renderReview(w http.ResponseWriter, r *http.Request, u *core.U
 	h.views.Render(w, r, u, "review.html", core.Page{Title: "Review hours", Nav: "hours", Data: d, Status: status})
 }
 
-// decide approves or sends back a submitted week. submitted_at in the form ties
-// the decision to what the lead was looking at: a week sent back, changed and
-// submitted again since then is not decided by an old page. A week this lead may
-// not decide is "not found". "next", a local path, says where to go back to.
+// decide approves a week's submitted days, or sends back its submitted and
+// approved ones. submitted_at in the form ties the decision to what the lead was
+// looking at: a day submitted since then is not decided by an old page. A week
+// this lead may not decide is "not found". "next", a local path, says where to go
+// back to.
 func (h *handler) decide(w http.ResponseWriter, r *http.Request, u *core.User, status, ok string) {
 	ctx := r.Context()
 	user, week, valid := target(r)
@@ -116,11 +134,12 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, u *core.User, s
 		h.app.NotFound(w, r, u)
 		return
 	}
-	note, err := cleanNote(r.PostFormValue("note"))
-	if status == "approved" {
-		note, err = "", nil
-	} else if err == nil && note == "" {
-		err = refusal("Say why you are sending it back.")
+	var note string
+	var err error
+	if status == store.DaySentBack {
+		if note, err = store.CheckNote(r.PostFormValue("note")); err != nil {
+			err = store.InputError("Say why you are sending it back, in up to 500 characters.")
+		}
 	}
 	if err == nil {
 		err = h.app.Tx(ctx, func(tx *sql.Tx) error {
@@ -134,28 +153,35 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, u *core.User, s
 			if err != nil {
 				return err
 			}
-			s, err := readSheet(ctx, tx, user, week)
-			switch {
-			case err != nil:
+			var days, submitted, approved int
+			var latest string
+			if err := tx.QueryRowContext(ctx, decisionState, user, week, week).Scan(&days, &submitted, &approved, &latest); err != nil {
 				return err
-			case s.Status == "":
-				return errNotFound
-			case s.Status != "submitted":
-				return refusal("That week is no longer waiting for a decision.")
-			case s.SubmittedAt != r.PostFormValue("submitted_at"):
-				return refusal("That week was submitted again. Look at it once more.")
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE timesheets SET status = ?, note = ?, decided_by = ?, decided_at = ?
-				WHERE user_id = ? AND week_start = ?`, status, note, u.ID, core.Stamp(h.app.Now()), user, week); err != nil {
+			from, kind, count := "status = 'submitted'", "hours_approved", submitted
+			if status == store.DaySentBack {
+				from, kind, count = "status IN ('submitted','approved')", "hours_rejected", submitted+approved
+			}
+			switch {
+			case days == 0:
+				return errNotFound
+			case count == 0:
+				return store.InputError("That week has nothing waiting for a decision.")
+			case latest != r.PostFormValue("submitted_at"):
+				return store.InputError("A day was submitted again. Look at the week once more.")
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE diary_days SET status = ?, note = ?, decided_by = ?, decided_at = ?
+				WHERE user_id = ? AND day BETWEEN ? AND date(?, '+6 days') AND `+from,
+				status, note, u.ID, core.Stamp(h.app.Now()), user, week, week); err != nil {
 				return err
 			}
 			return h.app.Notify(ctx, tx, core.InboxItem{
-				UserID: user, ActorID: u.ID, Kind: "hours_" + status, WeekStart: week, WeekUser: user,
+				UserID: user, ActorID: u.ID, Kind: kind, WeekStart: week, WeekUser: user,
 			})
 		})
 	}
-	var no refusal
-	if status == "rejected" && errors.As(err, &no) {
+	var no store.InputError
+	if status == store.DaySentBack && errors.As(err, &no) {
 		as := r.Clone(ctx) // so that the page's own links lead to the review
 		as.URL.Path, as.URL.RawQuery = "/hours/approvals/"+strconv.FormatInt(user, 10)+"/"+week, ""
 		h.renderReview(w, as, u, user, week, reviewData{Fix: string(no), Reason: r.PostFormValue("note")}, http.StatusBadRequest)
@@ -169,11 +195,11 @@ func (h *handler) decide(w http.ResponseWriter, r *http.Request, u *core.User, s
 }
 
 func (h *handler) approve(w http.ResponseWriter, r *http.Request, u *core.User) {
-	h.decide(w, r, u, "approved", "Approved and locked.")
+	h.decide(w, r, u, store.DayApproved, "Approved and locked.")
 }
 
 func (h *handler) reject(w http.ResponseWriter, r *http.Request, u *core.User) {
-	h.decide(w, r, u, "rejected", "Sent back. The week is open again.")
+	h.decide(w, r, u, store.DaySentBack, "Sent back. Those days are open again.")
 }
 
 // neutral stops a spreadsheet from running a cell as a formula.
@@ -194,18 +220,18 @@ func (h *handler) export(w http.ResponseWriter, r *http.Request, u *core.User) {
 	first, ok1 := parseDay(from)
 	last, ok2 := parseDay(to)
 	if !ok1 || !ok2 || last.Before(first) || last.After(first.AddDate(1, 0, 0)) {
-		h.done(w, r, u, "/hours/approvals", "", refusal("Choose a from and to date, no more than a year apart."))
+		h.done(w, r, u, "/hours/approvals", "", store.InputError("Choose a from and to date, no more than a year apart."))
 		return
 	}
-	rows, err := h.app.RDB.QueryContext(r.Context(), `SELECT e.day, p.name, p.email, COALESCE(pr.name,''),
-			e.task_id, t.title, e.minutes, e.note, COALESCE(s.status,'')
-		FROM time_entries e
-		JOIN users p ON p.id = e.user_id
-		JOIN tasks t ON t.id = e.task_id
-		LEFT JOIN projects pr ON pr.id = t.project_id
-		LEFT JOIN timesheets s ON s.user_id = e.user_id AND s.week_start = date(e.day, 'weekday 0', '-6 days')
-		WHERE e.day BETWEEN ? AND ?
-		ORDER BY e.day, p.name COLLATE NOCASE, e.id`, from, to)
+	rows, err := h.app.RDB.QueryContext(r.Context(), `SELECT a.day, p.name, p.email, a.kind, COALESCE(pr.name,''),
+			COALESCE(a.task_id,0), COALESCE(t.title,''), a.minutes, a.note, COALESCE(d.status,'draft')
+		FROM all_time a
+		JOIN users p ON p.id = a.user_id
+		LEFT JOIN tasks t ON t.id = a.task_id
+		LEFT JOIN projects pr ON pr.id = a.project_id
+		LEFT JOIN diary_days d ON d.user_id = a.user_id AND d.day = a.day
+		WHERE a.day BETWEEN ? AND ?
+		ORDER BY a.day, p.name COLLATE NOCASE, a.created_at, a.kind, a.id`, from, to)
 	if err != nil {
 		h.app.ServerError(w, r, err)
 		return
@@ -224,18 +250,18 @@ func (h *handler) export(w http.ResponseWriter, r *http.Request, u *core.User) {
 		abort(err)
 	}
 	out := csv.NewWriter(w)
-	out.Write([]string{"Date", "Person", "Email", "Project", "Task", "Title", "Hours", "Minutes", "Note", "Week"})
+	out.Write([]string{"Date", "Person", "Email", "Kind", "Project", "Task", "Title", "Hours", "Minutes", "Note", "Day status"})
 	for rows.Next() {
-		var day, name, email, project, title, note, status string
+		var day, name, email, kind, project, title, note, status, key string
 		var task int64
 		var minutes int
-		if err := rows.Scan(&day, &name, &email, &project, &task, &title, &minutes, &note, &status); err != nil {
+		if err := rows.Scan(&day, &name, &email, &kind, &project, &task, &title, &minutes, &note, &status); err != nil {
 			abort(err)
 		}
-		if status == "" {
-			status = "open"
+		if task > 0 {
+			key = core.Key(task)
 		}
-		out.Write([]string{day, neutral(name), neutral(email), neutral(project), core.Key(task), neutral(title),
+		out.Write([]string{day, neutral(name), neutral(email), kind, neutral(project), key, neutral(title),
 			strconv.FormatFloat(float64(minutes)/60, 'f', 2, 64), strconv.Itoa(minutes), neutral(note), status})
 	}
 	if err := rows.Err(); err != nil {

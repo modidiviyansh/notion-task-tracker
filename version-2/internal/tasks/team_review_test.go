@@ -11,9 +11,9 @@ import (
 func TestTeamStatusReview(t *testing.T) {
 	e := setup(t)
 	lead := e.AddManager("Tara Lead", "tara@example.com")
-	e.add(e.Member, store.NewTask{Title: "mira-finished", Status: "done"})
+	e.Finish(e.add(e.Member, store.NewTask{Title: "mira-finished"}))
 	e.add(e.Member, store.NewTask{Title: "mira-pending"})
-	e.add(e.Other, store.NewTask{Title: "omar-finished", Status: "done"})
+	e.Finish(e.add(e.Other, store.NewTask{Title: "omar-finished"}))
 
 	open := e.page(lead, "/tasks", 200)
 	has(t, open, `href="/tasks?tab=shipped">Completed</a>`, `href="/tasks?tab=all">All</a>`, "mira-pending")

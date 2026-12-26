@@ -89,6 +89,7 @@ func Register(app *core.App) {
 	app.Page("GET /tasks/preview", f.preview)
 	app.Page("GET /tasks/{id}", f.show)
 	app.Page("POST /tasks/{id}", f.update)
+	app.Page("GET /tasks/{id}/finish", f.finishForm)
 	app.Page("POST /tasks/{id}/status", f.setStatus)
 	app.Page("POST /tasks/{id}/set", f.set)
 	app.Page("POST /tasks/{id}/subtasks", f.addSubtask)
@@ -179,6 +180,17 @@ func (f *feature) saveUndo(userID, taskID int64, field, value, from string) stri
 	f.undoOrder = append(f.undoOrder, tok)
 	f.undoBytes += size
 	return tok
+}
+
+// peekUndo is takeUndo that leaves the entry, so that a page can be reloaded.
+func (f *feature) peekUndo(userID, taskID int64, field, tok string) (value, from string, ok bool) {
+	f.undoMu.Lock()
+	defer f.undoMu.Unlock()
+	e, found := f.undos[tok]
+	if !found || e.userID != userID || e.taskID != taskID || e.field != field {
+		return "", "", false
+	}
+	return e.value, e.from, true
 }
 
 func (f *feature) takeUndo(userID, taskID int64, field, tok string) (value, from string, ok bool) {

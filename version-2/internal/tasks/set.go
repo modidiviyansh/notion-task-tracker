@@ -44,6 +44,7 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 	// was is the value before, in the form that Undo sends back.
 	var was, message string
 	key := task.Key()
+	var log *store.TimeLog // hours given on the finish screen
 	// An Undo says what the value was made; anything else by now stays.
 	undo, from := r.PostForm.Has("from"), r.PostFormValue("from")
 	apply := func(p, still store.Patch) error {
@@ -111,10 +112,21 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 		}
 	case "status":
 		was, message = task.Status, key+" is now "+core.StatusLabel(value)+"."
-		if value == "done" && f.askFirst(w, r, u, task, back) {
-			return
+		// Undo puts an earlier state back, so it asks nothing.
+		if value == "done" && !undo {
+			var answered bool
+			if log, answered = f.askFinish(w, r, u, task, back); answered {
+				return
+			}
+			if alreadyDone(r, task) {
+				err = store.InputError(key + " is already Done, so nothing more was logged.")
+				break
+			}
+			if log != nil {
+				message += " Logged " + core.FormatMinutes(log.Minutes) + "."
+			}
 		}
-		err = apply(store.Patch{Status: &value}, store.Patch{Status: &from})
+		err = apply(store.Patch{Status: &value, Log: log}, store.Patch{Status: &from})
 	case "priority":
 		n := priorityOf(value)
 		was, value = strconv.Itoa(task.Priority), strconv.Itoa(n)
@@ -260,6 +272,9 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 
 	var in store.InputError
 	switch {
+	case log != nil && errors.As(err, &in): // back to the finish screen, as typed
+		f.finishScreen(w, r, u, task, r.URL.Path, back, r.PostForm, string(in), http.StatusBadRequest)
+		return
 	case errors.As(err, &in) || err == nil && was == value: // refused, or nothing to do
 		f.done(w, r, u, back, err)
 		return
@@ -356,6 +371,22 @@ func (f *feature) bulk(w http.ResponseWriter, r *http.Request, u *core.User) {
 		return
 	}
 
+	// Without hours nothing changes, so say that before asking anything else.
+	if patch.Status != nil && *patch.Status == "done" {
+		without, err := f.withoutHours(r, u, tasks)
+		if err != nil {
+			f.fail(w, r, u, err)
+			return
+		}
+		if len(without) > 0 {
+			f.views.Render(w, r, u, "confirm_bulk.html", core.Page{
+				Title: "Hours missing", Nav: "tasks", Status: http.StatusConflict,
+				Data: confirmBulkData{Kind: "hours", Tasks: without, Cancel: back},
+			})
+			return
+		}
+	}
+
 	if r.PostFormValue("anyway") != "1" {
 		if patch.Status != nil && *patch.Status == "done" && f.askFirstBulk(w, r, u, tasks, back) {
 			return
@@ -432,8 +463,7 @@ func pluralTasks(n int) string {
 // confirmData asks before a change: "yes" sends the form again with anyway=1.
 type confirmData struct {
 	Task           store.Task
-	Open           []store.Task // the open subtasks, when finishing
-	To             string       // the new owner's name, when handing on; "" for nobody
+	To             string // the new owner's name, when handing on; "" for nobody
 	Action, Cancel string
 	Fields         map[string][]string // what was posted, to send again
 }
@@ -444,7 +474,7 @@ type confirmBulkTask struct {
 }
 
 type confirmBulkData struct {
-	Kind           string // "finish" or "handon"
+	Kind           string // "finish", "handon" or "hours"
 	Tasks          []confirmBulkTask
 	To             string
 	Action, Cancel string
@@ -577,30 +607,6 @@ func (f *feature) askHandOnMany(w http.ResponseWriter, r *http.Request, u *core.
 	}
 	f.views.Render(w, r, u, "handon.html", core.Page{
 		Title: "Hand on " + task.Key() + "?", Nav: "tasks", Data: d, Status: http.StatusConflict,
-	})
-	return true
-}
-
-// askFirst stops "done" on a task with open subtasks until the person has said
-// to finish it anyway (anyway=1). It reports whether it answered the request:
-// with the question, or with an error.
-func (f *feature) askFirst(w http.ResponseWriter, r *http.Request, u *core.User, task store.Task, cancel string) bool {
-	if task.Status == "done" || task.Subtasks == task.SubtasksDone || r.PostFormValue("anyway") == "1" {
-		return false
-	}
-	subtasks, err := f.store.Subtasks(r.Context(), u, task.ID)
-	if err != nil {
-		f.fail(w, r, u, err)
-		return true
-	}
-	d := confirmData{Task: task, Action: r.URL.Path, Cancel: cancel, Fields: r.PostForm}
-	for _, s := range subtasks {
-		if s.Open() {
-			d.Open = append(d.Open, s)
-		}
-	}
-	f.views.Render(w, r, u, "finish.html", core.Page{
-		Title: "Finish " + task.Key() + "?", Nav: "tasks", Data: d, Status: http.StatusConflict,
 	})
 	return true
 }

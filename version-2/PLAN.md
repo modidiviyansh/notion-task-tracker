@@ -10,7 +10,7 @@ The Uplift Co's internal team app. Version 2 of the Notion system described in [
 | Sign-in | 6-digit code emailed through Resend. Only addresses added by an admin |
 | Roles | Member, Team manager, Admin. Stored as `role` (`admin`, `member`) plus `is_manager` |
 | Visibility | A member sees only their own work; a lead (admin or team manager) sees all. Documents are shared |
-| Hours | Logged per task per day; a week is submitted, then an admin or a team manager approves and locks it |
+| Hours | Written in a daily diary (tasks, standups, meetings, other). A day locks when submitted; an admin or a team manager approves a week at once. A main task needs hours to be Done. See [DIARY.md](DIARY.md) |
 | Leave | Request, then an admin or a team manager approves or rejects. No balances |
 | Google Chat | Alerts and notices only. No task form in Chat |
 | Claude | All staff connect their own Claude and sign in; tasks carry their name |
@@ -90,7 +90,10 @@ doc_revisions(id, doc_id, title, body, user_id, created_at)      -- keep 20 per 
 doc_tasks(doc_id, task_id)
 docs_fts, tasks_fts                                              -- FTS5 with triggers
 time_entries(id, user_id, task_id, day, minutes 1..1440, note, created_at)
-timesheets(user_id, week_start, status submitted|approved|rejected, note, submitted_at, decided_by, decided_at, PK(user_id, week_start))
+timesheets(user_id, week_start, ...)                             -- retired; replaced by diary_days
+other_time(id, user_id, day, kind standup|meeting|other, project_id NULL, minutes, note, created_at)
+diary_days(user_id, day, status draft|submitted|approved|sent_back, blockers, note, submitted_at, decided_by, decided_at, PK(user_id, day))
+all_time                                                         -- view: time_entries and other_time together
 leave_requests(id, user_id, kind casual|sick|other, start_date, end_date, half_day, reason, status pending|approved|rejected|cancelled, decided_by, decided_note, decided_at, created_at)
 notices(id, title, body, pinned, expires_on NULL, created_by, created_at, updated_at)
 app_links(id, name, url, description, position)
@@ -122,7 +125,7 @@ Derived, never stored: subtask progress, hours rolled up to the parent, and Deli
 - **Task** (`/tasks/{id}`): title, status, priority, assignees, due date, project, description (new tasks start with "Done looks like / Next step / Links"), subtasks with add-in-place (marking a task done while some are open asks first), comments, hours, GitHub links, documents that mention it.
 - **UpAdd:** Ctrl/Cmd+K or N opens a one-line box. Smart parsing with a live preview: dates ("tomorrow", "next fri", "5 jan", "05/01", "in 3 days", "eow", "eom"), priority ("p1", "!urgent"), person ("@name"), project ("#slug"). Nothing is invented: no date or priority unless typed. Assignee defaults to the creator.
 - **UpDocs** (`/docs`): page tree, Markdown editor with preview, full-text search, revisions, warning when someone else saved first. Mentioning `UP-12` links doc and task both ways.
-- **UpHours** (`/hours`): a week view of my entries, add entry (task, day, hours, note), submit week. Submitted and approved weeks are locked. Leads: approve or reject the weeks they may decide. Admins: CSV export by date range.
+- **UpHours** (`/hours`): the daily diary. One screen for the day's hours (tasks, standups, meetings, other, each with a "What did you do?" line), blockers and tomorrow's picks; Save or Submit day, which locks it. A week view summarises. Leads: a Team view by day, and approve or send back a week. Admins: CSV export by date range. See [DIARY.md](DIARY.md).
 - **UpLeave** (`/leave`): request (kind, from, to, half day, reason), my history, cancel while pending; who is away. Leads: the pending queue they may decide. Overlapping requests are refused.
 - **Uplytics** (`/analytics`): for members, their own open, slipping and shipped counts, on-time rate, hours by week and by task. For leads, also the team: Slipping, Needs an owner, Open, Shipped this week; open work by priority; workload and hours per person; delivery record; hours per project. Bars are HTML and CSS; no chart library.
 - **UpNotices** (`/notices`): admins post, pin, expire and delete; optional "also post to Google Chat" (on by default).

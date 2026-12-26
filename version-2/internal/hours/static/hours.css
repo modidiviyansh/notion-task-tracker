@@ -1,9 +1,9 @@
-/* UpHours daily and weekly sheets. Built on core's tokens. */
+/* UpHours: the diary and its summaries. Built on core's tokens. */
 .hours-nav { align-items: center; }
 .hours-jump { flex-wrap: nowrap; margin: 0; }
 .hours-jump input[type="date"] { width: auto; min-height: 28px; padding: 2px 8px; font-size: 13px; }
 
-.week-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
+.week-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
 .day-chip {
   display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 4px;
   border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
@@ -20,13 +20,10 @@ a.day-chip:hover { border-color: var(--text); }
 .day-chip-date { font-size: 12px; color: var(--muted); }
 .day-chip-time { font: 600 12.5px var(--f-mono); }
 
-.hours-week-meta { gap: 10px; }
-.hours-week-meta p { margin: 0; }
-.hours-week-meta form { margin: 0; }
+.day-chip-state { font-size: 10px; overflow-wrap: anywhere; }
 
 .hours-head { margin-bottom: 8px; }
 .hours-head .card-title { margin-bottom: 0; }
-.hours-sheet { margin: 0; }
 .hours-list { margin: 0; }
 .hours-parent-head { background: color-mix(in srgb, var(--surface-2) 55%, transparent); padding-inline: 8px; border-radius: 8px; }
 .hours-row { align-items: center; gap: 10px; }
@@ -38,7 +35,16 @@ a.hours-task-title:hover { color: var(--link); }
 .hours-inputs { display: flex; flex: 1 1 300px; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .hours-input { width: 88px; flex: 0 0 88px; font-family: var(--f-mono); }
 .note-input { flex: 1 1 160px; min-width: 0; }
-.hours-save-bar { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.hours-project { width: auto; max-width: 100%; }
+.hours-add { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.hours-add-task { flex-wrap: nowrap; min-width: 0; }
+.hours-add-task select { min-width: 0; max-width: 320px; }
+.hours-sub { font-size: 13px; margin: 12px 0 4px; }
+.hours-blockers { min-height: 0; }
+.hours-picks .check { align-items: flex-start; overflow-wrap: anywhere; }
+.hours-picked { display: block; overflow-wrap: anywhere; }
+.hours-text { white-space: pre-line; overflow-wrap: anywhere; }
+.hours-save-bar { margin-bottom: 14px; }
 
 @media (max-width: 600px) {
   .week-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -46,4 +52,6 @@ a.hours-task-title:hover { color: var(--link); }
   .hours-task { flex-basis: 100%; }
   .hours-inputs { flex-basis: 100%; }
   .hours-input { flex: 0 0 96px; width: 96px; }
+  .hours-add-task { width: 100%; }
+  .hours-add-task select { flex: 1; max-width: none; }
 }

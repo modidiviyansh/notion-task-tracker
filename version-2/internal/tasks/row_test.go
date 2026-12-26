@@ -30,6 +30,7 @@ func TestRowsAndCardsChangeATaskInPlace(t *testing.T) {
 	}
 
 	// A done task's tick reopens it.
+	e.LogHour(e.Member, id)
 	e.post(e.Member, path+"/set", set("status", "done"), 303)
 	has(t, e.page(e.Member, "/board", 200), `name="value" value="todo" aria-label="Reopen: Order chairs"`)
 

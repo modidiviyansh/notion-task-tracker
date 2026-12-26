@@ -44,8 +44,8 @@ func TestNeedsYouIsWhatThisLeadMayDecide(t *testing.T) {
 	ask(peer, "2027-01-07", "2027-01-07", "approved", "later-reason")      // not then
 	ask(env.Member, "2026-12-01", "2026-12-01", "rejected", "old-reason")
 	sheet := func(u *core.User) string {
-		exec(t, env, `INSERT INTO timesheets (user_id, week_start, status, submitted_at)
-			VALUES (?,'2026-12-14','submitted','2026-12-19T10:00:00Z')`, u.ID)
+		exec(t, env, `INSERT INTO diary_days (user_id, day, status, submitted_at)
+			VALUES (?,'2026-12-15','submitted','2026-12-19T10:00:00Z')`, u.ID)
 		return "/hours/approvals/" + strconv.FormatInt(u.ID, 10) + "/2026-12-14"
 	}
 	work := task(t, env, env.Member, store.NewTask{Title: "work"})
@@ -97,7 +97,6 @@ func TestPeopleAndUnassigned(t *testing.T) {
 		{Title: "doing-task", Status: "doing", DueDate: "2026-12-29"},
 		{Title: "overdue", DueDate: "2026-12-21", Status: "review", Priority: 1},
 		{Title: "today", DueDate: "2026-12-22", Status: "backlog", Repeat: "monthly"},
-		{Title: "done", DueDate: "2026-12-01", Status: "done"},
 		{Title: "archived", DueDate: "2026-12-01", Status: "archived"},
 		{Title: "shared", Assignees: []int64{mira, omar}},
 	} {
@@ -106,6 +105,7 @@ func TestPeopleAndUnassigned(t *testing.T) {
 		}
 		task(t, env, env.Admin, n)
 	}
+	env.Finish(task(t, env, env.Admin, store.NewTask{Title: "done", DueDate: "2026-12-01", Assignees: []int64{mira}}))
 	nobody(t, env, "stray-late", "2026-12-01")
 	nobody(t, env, "stray", "")
 	exec(t, env, `INSERT INTO leave_requests (user_id, kind, start_date, end_date, status, created_at) VALUES
@@ -170,7 +170,7 @@ func TestUnownedAndLate(t *testing.T) {
 	both := task(t, env, env.Admin, store.NewTask{Title: "oldest", DueDate: "2026-11-01",
 		Assignees: []int64{env.Member.ID, env.Other.ID}})
 	task(t, env, env.Member, store.NewTask{Title: "not yet", DueDate: "2026-12-22"})
-	task(t, env, env.Member, store.NewTask{Title: "shipped", DueDate: "2026-11-01", Status: "done"})
+	env.Finish(task(t, env, env.Member, store.NewTask{Title: "shipped", DueDate: "2026-11-01"}))
 
 	d := team(t, env, env.Admin)
 	if d.UnownedCount != deskUnowned+2 || len(d.Unowned) != deskUnowned {

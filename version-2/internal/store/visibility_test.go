@@ -33,9 +33,17 @@ func setup(t *testing.T) *fixture {
 
 func (f *fixture) create(u *core.User, n NewTask) int64 {
 	f.t.Helper()
+	// A main task cannot be created finished, so finish it afterwards.
+	finish := n.Status == "done" && n.ParentID == 0
+	if finish {
+		n.Status = ""
+	}
 	id, err := f.s.Create(ctx, u, n)
 	if err != nil {
 		f.t.Fatalf("create %q: %v", n.Title, err)
+	}
+	if finish {
+		f.Finish(id)
 	}
 	return id
 }

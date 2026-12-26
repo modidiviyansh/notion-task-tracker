@@ -1,0 +1,28 @@
+{{define "hourstabs"}}
+<nav class="tabs" aria-label="Hours views">
+  <a href="/hours{{with .Day}}?day={{.}}{{end}}"{{if eq .At "day"}} aria-current="page"{{end}}>Day</a>
+  <a href="/hours?week={{.Week}}"{{if eq .At "week"}} aria-current="page"{{end}}>Week</a>
+  {{if .Lead}}<a href="/hours/team{{with .Day}}?day={{.}}{{end}}"{{if eq .At "team"}} aria-current="page"{{end}}>Team</a>{{end}}
+</nav>
+{{end}}
+
+{{define "daypill"}}<span class="pill{{if eq . "approved"}} pill-ok{{else if eq . "submitted"}} pill-info{{else if eq . "sent_back"}} pill-bad{{end}}">{{dayLabel .}}</span>{{end}}
+
+{{define "hoursentries"}}
+{{if .Entries}}
+<div class="table-wrap"><table class="table">
+  <thead><tr><th>Day</th><th>What it was on</th><th>What was done</th><th class="right">Time</th></tr></thead>
+  <tbody>
+  {{range .Entries}}<tr>
+    <td class="nowrap mono">{{weekday .Day}} {{date .Day}}</td>
+    <td>{{if ne .Kind "task"}}<span class="pill">{{kindLabel .Kind}}</span>{{with .Project}} <span class="muted">{{.}}</span>{{end}}
+      {{else if .Seen}}<a href="/tasks/{{.TaskID}}"><span class="key">{{taskkey .TaskID}}</span> {{.Title}}</a>
+      {{else}}<span class="muted">A task no longer shared with you</span>{{end}}</td>
+    <td>{{.Note}}</td>
+    <td class="num">{{duration .Minutes}}</td>
+  </tr>{{end}}
+  </tbody>
+</table></div>
+{{template "pager" .Pager}}
+{{else}}<div class="empty"><p>Nothing logged this week yet.</p></div>{{end}}
+{{end}}

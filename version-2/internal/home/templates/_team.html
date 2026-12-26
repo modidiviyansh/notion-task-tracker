@@ -52,7 +52,7 @@
         <h2 class="group-name">Hours <span class="muted">{{.WeekCount}}</span></h2>
         <ul class="list">
           {{range .Weeks}}<li class="list-row ask">
-            <div class="grow"><p><strong>{{.Name}}</strong> <span class="mono">week of {{date .Week}}, {{duration .Minutes}}</span></p></div>
+            <div class="grow"><p><strong>{{.Name}}</strong> <span class="mono">week of {{date .Week}}, {{.Days}} {{if eq .Days 1}}day{{else}}days{{end}}, {{duration .Minutes}}</span></p></div>
             <a class="btn btn-sm" href="/hours/approvals/{{.UserID}}/{{.Week}}">Review or send back</a>
             <form method="post" action="/hours/approvals/{{.UserID}}/{{.Week}}/approve" data-quick>
               <input type="hidden" name="submitted_at" value="{{.SubmittedAt}}">

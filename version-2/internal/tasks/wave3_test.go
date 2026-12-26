@@ -21,9 +21,7 @@ func TestUpProjectsGroupingViewsAndFilters(t *testing.T) {
 
 	// Alpha: 1 done, 2 open (1 late) -> 33% done, 2 open, 1 late
 	doneAlpha := e.add(e.Member, store.NewTask{Title: "Alpha shipped", ProjectID: pAlpha})
-	if err := e.s.SetStatus(context.Background(), e.Member, doneAlpha, "done"); err != nil {
-		t.Fatal(err)
-	}
+	e.Finish(doneAlpha)
 	e.add(e.Member, store.NewTask{Title: "Alpha late", ProjectID: pAlpha, DueDate: "2026-03-08", Priority: 1})
 	e.add(e.Other, store.NewTask{Title: "Alpha on track", ProjectID: pAlpha, DueDate: "2026-03-12"})
 
@@ -232,6 +230,8 @@ func TestBulkUpdateConfirmAndUndo(t *testing.T) {
 	}
 
 	// Bulk finish asks first when any selected task has open subtasks.
+	e.LogHour(e.Member, t1)
+	e.LogHour(e.Member, t2)
 	e.add(e.Member, store.NewTask{Title: "Open child", ParentID: t1})
 	confirmBody := e.post(e.Member, "/tasks/bulk", url.Values{
 		"ids": {id64(t1), id64(t2)}, "status": {"done"}, "next": {"/tasks"},

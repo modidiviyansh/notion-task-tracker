@@ -33,8 +33,11 @@ func seed(t *testing.T) (func(u *core.User, path string), *coretest.Env) {
 		 INSERT INTO leave_requests (user_id, kind, start_date, end_date, status, created_at)
 		 SELECT ?3, 'casual', date('2027-01-01', '+' || i || ' days'), date('2027-01-01', '+' || i || ' days'), 'pending', ?2 FROM n`,
 		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 100)
-		 INSERT INTO timesheets (user_id, week_start, status, submitted_at)
+		 INSERT INTO diary_days (user_id, day, status, submitted_at)
 		 SELECT ?1, date('2025-01-06', '+' || (i * 7) || ' days'), 'submitted', ?2 FROM n`,
+		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 5000)
+		 INSERT INTO other_time (user_id, day, kind, minutes, note, created_at)
+		 SELECT CASE i % 2 WHEN 0 THEN ?1 ELSE ?3 END, date('2025-01-06', '+' || (i % 700) || ' days'), 'standup', 15, 'standup', ?2 FROM n`,
 		`DELETE FROM task_assignees WHERE task_id % 10 = 1 AND ?1 > 0 AND ?2 <> '' AND ?3 > 0`,
 		`INSERT INTO day_plan (user_id, task_id, day) SELECT ?1, id, '2026-12-22' FROM tasks WHERE id % 50 = 0 AND ?2 <> '' AND ?3 > 0`,
 	} {

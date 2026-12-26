@@ -332,13 +332,26 @@ func (f *feature) update(w http.ResponseWriter, r *http.Request, u *core.User) {
 		return
 	}
 
-	if patch.Status != nil && *patch.Status == "done" && f.askFirst(w, r, u, task, taskPath(id)) {
-		return
+	logged := ""
+	if patch.Status != nil && *patch.Status == "done" {
+		log, answered := f.askFinish(w, r, u, task, taskPath(id))
+		if answered {
+			return
+		}
+		switch patch.Log = log; {
+		case alreadyDone(r, task):
+			logged = " It was already Done, so nothing more was logged."
+		case log != nil:
+			logged = " Logged " + core.FormatMinutes(log.Minutes) + "."
+		}
 	}
 
 	err = f.store.Update(ctx, u, id, patch)
 	var in store.InputError
 	switch {
+	case patch.Log != nil && errors.As(err, &in):
+		f.finishScreen(w, r, u, task, r.URL.Path, taskPath(id), r.PostForm, string(in), http.StatusBadRequest)
+		return
 	case errors.As(err, &in):
 		// Keep what was typed.
 		f.renderTask(w, r, u, task, taskData{
@@ -359,7 +372,7 @@ func (f *feature) update(w http.ResponseWriter, r *http.Request, u *core.User) {
 	if !seen {
 		message, to = "Saved. "+core.Key(id)+" is no longer on your list.", "/tasks"
 	}
-	f.app.Flash(w, "ok", message)
+	f.app.Flash(w, "ok", message+logged)
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 

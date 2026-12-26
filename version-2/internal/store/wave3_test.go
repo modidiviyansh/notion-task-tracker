@@ -108,6 +108,7 @@ func TestRepeatingTaskSpawnsNextAndArchiveDoesNot(t *testing.T) {
 		t.Errorf("archived repeating task = %+v", got)
 	}
 
+	f.LogHour(f.Member, id)
 	// Marking done spawns the copy, resets subtasks, and clears repeat on finished task.
 	if err := f.s.SetStatus(ctx, f.Member, id, "done"); err != nil {
 		t.Fatal(err)
@@ -153,6 +154,7 @@ func TestReopenRepeatingTask(t *testing.T) {
 	// 1. Reopening while copy is untouched deletes copy and restores repeat.
 	id := f.create(f.Member, NewTask{Title: "Daily standup", DueDate: "2026-12-22", Repeat: "daily"})
 	f.create(f.Member, NewTask{Title: "Check board", ParentID: id, Status: "done"})
+	f.LogHour(f.Member, id)
 	if err := f.s.SetStatus(ctx, f.Member, id, "done"); err != nil {
 		t.Fatal(err)
 	}
@@ -194,6 +196,7 @@ func TestReopenRepeatingTask(t *testing.T) {
 			}
 		}},
 		{"status_done", func(cid int64) {
+			f.LogHour(f.Member, cid)
 			if err := f.s.SetStatus(ctx, f.Member, cid, "done"); err != nil {
 				t.Fatal(err)
 			}
@@ -220,6 +223,7 @@ func TestReopenRepeatingTask(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tid := f.create(f.Member, NewTask{Title: "Check " + tc.name, DueDate: "2026-12-22", Repeat: "daily"})
 			f.create(f.Member, NewTask{Title: "Step 1", ParentID: tid})
+			f.LogHour(f.Member, tid)
 			if err := f.s.SetStatus(ctx, f.Member, tid, "done"); err != nil {
 				t.Fatal(err)
 			}
@@ -469,6 +473,8 @@ func TestBulkUpdatePermissionsAtomicityUndoAndChatBatch(t *testing.T) {
 		t.Errorf("failed bulk sent chat: %v", chats)
 	}
 
+	f.LogHour(f.Member, m1)
+	f.LogHour(f.Member, m2)
 	// Valid bulk change: assigns Owner (sending ONE batched urgent alert for m1+m2), sets ProjectID and Status="done" (spawns copy for m2!).
 	undos, err := f.s.BulkUpdate(ctx, f.Member, []int64{m1, m2, m1}, BulkPatch{
 		Owner:     new(f.Other.ID),

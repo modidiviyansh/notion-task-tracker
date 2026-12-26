@@ -65,6 +65,9 @@ type Patch struct {
 	// and Owner, where set, are still what the task has. An Undo of a reopen
 	// also gets the old completion time back.
 	IfStill *Patch
+	// Log records the writer's own time on the task in the same transaction,
+	// before the change, so that finishing and logging are one step.
+	Log *TimeLog
 }
 
 // BulkPatch changes up to five fields across many tasks at once. A nil field
@@ -317,6 +320,9 @@ func (s *Store) sendUrgentAlerts(alerts []urgentAlert) {
 }
 
 func (s *Store) insertTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now time.Time, n NewTask, people []int64) (int64, *urgentAlert, error) {
+	if n.Status == "done" && n.ParentID == 0 {
+		return 0, nil, InputError("Add it first, then finish it with the hours you spent.")
+	}
 	var parentProject int64
 	if n.ParentID != 0 {
 		var err error
@@ -545,8 +551,14 @@ func (s *Store) BulkUpdate(ctx context.Context, u *core.User, ids []int64, p Bul
 	var alerts []urgentAlert
 	err := s.app.Tx(ctx, func(tx *sql.Tx) error {
 		now := s.app.Now()
+		var without NoHours // every one of them, to list at once
 		for _, id := range unique {
 			undo, alert, err := s.updateTaskTx(ctx, tx, u, now, id, patch)
+			var none NoHours
+			if errors.As(err, &none) {
+				without = append(without, none...)
+				continue
+			}
 			if err != nil {
 				return err
 			}
@@ -556,6 +568,10 @@ func (s *Store) BulkUpdate(ctx context.Context, u *core.User, ids []int64, p Bul
 			if alert != nil {
 				alerts = append(alerts, *alert)
 			}
+		}
+		if len(without) > 0 {
+			slices.Sort(without)
+			return without
 		}
 		return nil
 	})
@@ -669,6 +685,12 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 		}
 	}
 
+	if p.Log != nil {
+		if err := s.logTimeTx(ctx, tx, u, now, id, *p.Log); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	var sets []string
 	var values []any
 	set := func(column string, value any) {
@@ -700,6 +722,21 @@ func (s *Store) updateTaskTx(ctx context.Context, tx *sql.Tx, u *core.User, now 
 	becomingDone := p.Status != nil && *p.Status == "done" && status != "done"
 	reopening := p.Status != nil && *p.Status != status && (status == "done" || status == "archived") &&
 		((*p.Status != "done" && *p.Status != "archived") || (p.IfStill != nil && status == "done"))
+	// A main task is not finished without hours. Undoing a reopen puts an
+	// earlier finish back, and one archived after finishing was finished once.
+	finalMain := parent == 0
+	if p.ParentID != nil {
+		finalMain = *p.ParentID == 0
+	}
+	if becomingDone && finalMain && completed == "" && !(p.IfStill != nil && reopened != "") {
+		has, err := hasHours(ctx, tx, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !has {
+			return nil, nil, NoHours{id}
+		}
+	}
 	if p.Status != nil && *p.Status != status {
 		if err := checkStatus(*p.Status); err != nil {
 			return nil, nil, err

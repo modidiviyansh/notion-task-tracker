@@ -56,7 +56,7 @@ func TestMyDayGroupsEachTaskOnce(t *testing.T) {
 	add("week-last", "2026-12-29")
 	add("undated", "")
 	add("later", "2026-12-30")
-	add("finished", "2026-12-19", func(n *store.NewTask) { n.Status = "done" })
+	env.Finish(add("finished", "2026-12-19"))
 	add("given-away", "2026-12-19", func(n *store.NewTask) { n.Assignees = []int64{env.Other.ID} })
 	unowned := add("picked-not-mine", "", func(n *store.NewTask) { n.Assignees = []int64{env.Other.ID} })
 	secret := task(t, env, env.Other, store.NewTask{Title: "omar-private", DueDate: "2026-12-01"})
@@ -88,7 +88,7 @@ func TestMyDayRowsChangeTasks(t *testing.T) {
 	parent := task(t, env, env.Admin, store.NewTask{Title: "the-parent", Assignees: []int64{env.Other.ID}})
 	sub := task(t, env, env.Admin, store.NewTask{Title: "my-subtask", ParentID: parent, Assignees: []int64{mira.ID}})
 	rep := task(t, env, mira, store.NewTask{Title: "monthly-job", DueDate: "2026-12-22", Repeat: "monthly", Priority: 1})
-	task(t, env, mira, store.NewTask{Title: "sub-done", ParentID: rep, Status: "done"})
+	env.Finish(task(t, env, mira, store.NewTask{Title: "sub-done", ParentID: rep}))
 	task(t, env, mira, store.NewTask{Title: "sub-open", ParentID: rep, Status: "todo"})
 	path := func(id int64) string { return "/tasks/" + strconv.FormatInt(id, 10) }
 

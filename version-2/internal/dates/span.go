@@ -64,6 +64,16 @@ func ParseSpan(s string) (minutes int, ok bool) {
 	return minutes, true
 }
 
+// ParseHours reads time actually spent: what ParseSpan reads, from a minute to
+// a day.
+func ParseHours(s string) (minutes int, ok bool) {
+	m, ok := ParseSpan(s)
+	if !ok || m < 1 || m > 24*60 {
+		return 0, false
+	}
+	return m, true
+}
+
 // findSpan takes an expected effort out of the tokens: "~4h" anywhere, or hours
 // such as "4h" or "4 hours" at the end of what is left.
 func findSpan(tokens []token) int {

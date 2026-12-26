@@ -74,6 +74,7 @@ func TestDayPlan(t *testing.T) {
 		t.Fatalf("picks: %v", got)
 	}
 	// Done puts it aside; reopening (Undo) brings it back.
+	env.LogHour(env.Member, mine)
 	if err := s.SetStatus(ctx, env.Member, mine, "done"); err != nil {
 		t.Fatal(err)
 	}

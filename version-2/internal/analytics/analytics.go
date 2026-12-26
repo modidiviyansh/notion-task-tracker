@@ -22,14 +22,16 @@ type bar struct {
 	Value int
 	Task  int64  // links the label to the task, when the viewer may see it
 	Tone  string // "", "ok", "bad" or "muted"
+	Note  string // added to the tooltip
 }
 
 // chart is a set of bars drawn to one scale.
 type chart struct {
-	Rows  []bar
-	Max   int
-	Total int
-	Hours bool // values are minutes
+	Rows    []bar
+	Max     int
+	Total   int
+	Hours   bool // values are minutes
+	Percent bool // values are shares of 100
 }
 
 func newChart(hours bool, rows []bar) chart {
@@ -75,6 +77,7 @@ type team struct {
 	Workload   chart // open tasks per person
 	Hours      chart // minutes per person
 	Projects   chart // minutes per project
+	Meetings   chart // share of each week's time in standups and meetings; Total is all minutes
 	Pager      core.Pager
 }
 
@@ -134,16 +137,10 @@ func (h *handler) each(ctx context.Context, scan func(*sql.Rows) error, query st
 	return rows.Err()
 }
 
-// personal is the viewer's own numbers and nobody else's.
-func (h *handler) personal(ctx context.Context, u *core.User) (personal, error) {
-	var p personal
-	var err error
-	if p.Counts, err = h.store.Counts(ctx, u, store.Filter{AssigneeID: u.ID}); err != nil {
-		return p, err
-	}
-	p.Record = recordOf(p.Counts)
-
-	from, to, thisWeek := h.window()
+// weekRows is one empty bar per week of the window, oldest first, and which bar
+// each day belongs to.
+func (h *handler) weekRows() ([]bar, map[string]int) {
+	from, _, thisWeek := h.window()
 	rows := make([]bar, weeks)
 	index := map[string]int{} // day -> week
 	for i := range rows {
@@ -156,6 +153,20 @@ func (h *handler) personal(ctx context.Context, u *core.User) (personal, error) 
 			index[core.Day(start.AddDate(0, 0, d))] = i
 		}
 	}
+	return rows, index
+}
+
+// personal is the viewer's own numbers and nobody else's.
+func (h *handler) personal(ctx context.Context, u *core.User) (personal, error) {
+	var p personal
+	var err error
+	if p.Counts, err = h.store.Counts(ctx, u, store.Filter{AssigneeID: u.ID}); err != nil {
+		return p, err
+	}
+	p.Record = recordOf(p.Counts)
+
+	from, to, _ := h.window()
+	rows, index := h.weekRows()
 	err = h.each(ctx, func(r *sql.Rows) error {
 		var day string
 		var minutes int
@@ -166,7 +177,7 @@ func (h *handler) personal(ctx context.Context, u *core.User) (personal, error) 
 			rows[i].Value += minutes
 		}
 		return nil
-	}, `SELECT day, sum(minutes) FROM time_entries WHERE user_id = ? AND day BETWEEN ? AND ? GROUP BY day`,
+	}, `SELECT day, sum(minutes) FROM all_time WHERE user_id = ? AND day BETWEEN ? AND ? GROUP BY day`,
 		u.ID, core.Day(from), core.Day(to))
 	if err != nil {
 		return p, err
@@ -264,7 +275,7 @@ func (h *handler) team(ctx context.Context, u *core.User, page int) (team, error
 			GROUP BY a.user_id
 		), logged AS (
 			SELECT user_id, sum(CASE WHEN day >= ? THEN minutes ELSE 0 END) AS week, sum(minutes) AS total
-			FROM time_entries WHERE day BETWEEN ? AND ? GROUP BY user_id
+			FROM all_time WHERE day BETWEEN ? AND ? GROUP BY user_id
 		)
 		SELECT p.name, p.active, COALESCE(w.open,0), COALESCE(w.slipping,0), COALESCE(w.on_time,0), COALESCE(w.late,0),
 			COALESCE(w.shipped_week,0), COALESCE(l.week,0), COALESCE(l.total,0)
@@ -278,6 +289,7 @@ func (h *handler) team(ctx context.Context, u *core.User, page int) (team, error
 		return t, err
 	}
 
+	// Task time counts under the task's project; other time only when it names one.
 	var projects []bar
 	err = h.each(ctx, func(r *sql.Rows) error {
 		var b bar
@@ -286,16 +298,50 @@ func (h *handler) team(ctx context.Context, u *core.User, page int) (team, error
 		}
 		projects = append(projects, b)
 		return nil
-	}, `SELECT COALESCE(pr.name, 'No project'), sum(e.minutes)
-		FROM time_entries e
-		JOIN tasks t ON t.id = e.task_id
-		LEFT JOIN projects pr ON pr.id = t.project_id
-		WHERE e.day BETWEEN ? AND ? AND `+vis+`
-		GROUP BY pr.id ORDER BY sum(e.minutes) DESC, pr.name LIMIT ?`,
+	}, `SELECT COALESCE(pr.name, 'No project'), sum(a.minutes)
+		FROM all_time a
+		LEFT JOIN tasks t ON t.id = a.task_id
+		LEFT JOIN projects pr ON pr.id = a.project_id
+		WHERE a.day BETWEEN ? AND ?
+			AND (a.task_id IS NULL AND a.project_id IS NOT NULL OR a.task_id IS NOT NULL AND `+vis+`)
+		GROUP BY pr.id ORDER BY sum(a.minutes) DESC, pr.name LIMIT ?`,
 		append(append([]any{core.Day(from), core.Day(to)}, visArgs...), topProjects)...)
 	if err != nil {
 		return t, err
 	}
 	t.Projects = newChart(true, projects)
-	return t, nil
+	t.Meetings, err = h.meetings(ctx)
+	return t, err
+}
+
+// meetings is, week by week, how much of everyone's time went into standups and
+// meetings. Call it for leads only.
+func (h *handler) meetings(ctx context.Context) (chart, error) {
+	from, to, _ := h.window()
+	rows, index := h.weekRows()
+	c := chart{Rows: rows, Max: 100, Percent: true}
+	all, met := make([]int, weeks), make([]int, weeks)
+	err := h.each(ctx, func(r *sql.Rows) error {
+		var day string
+		var minutes, meeting int
+		if err := r.Scan(&day, &minutes, &meeting); err != nil {
+			return err
+		}
+		if i, ok := index[day]; ok {
+			all[i] += minutes
+			met[i] += meeting
+			c.Total += minutes
+		}
+		return nil
+	}, `SELECT day, sum(minutes), sum(CASE WHEN kind IN ('standup','meeting') THEN minutes ELSE 0 END)
+		FROM all_time WHERE day BETWEEN ? AND ? GROUP BY day`, core.Day(from), core.Day(to))
+	for i := range c.Rows {
+		if all[i] > 0 {
+			c.Rows[i].Value = (met[i]*100 + all[i]/2) / all[i]
+			c.Rows[i].Note = core.FormatMinutes(met[i]) + " of " + core.FormatMinutes(all[i])
+		} else {
+			c.Rows[i].Note = "nothing logged"
+		}
+	}
+	return c, err
 }

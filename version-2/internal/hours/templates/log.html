@@ -1,0 +1,26 @@
+{{define "head"}}<link rel="stylesheet" href="{{asset "hours/hours.css"}}">{{end}}
+
+{{define "content"}}
+{{$d := .Data}}
+<header class="page-head">
+  <div><p class="kicker"><a href="/hours">UpHours</a></p><h1>Log <em>time.</em></h1></div>
+</header>
+
+<p class="flash flash-error" role="alert">{{$d.Error}}</p>
+
+<section class="card">
+  <form method="post" action="/hours" class="form-row">
+    {{with $d.Next}}<input type="hidden" name="next" value="{{.}}">{{end}}
+    <label class="field">Task
+      <select name="task_id" required>
+        <option value="">Choose a task</option>
+        {{range $d.Tasks}}<option value="{{.ID}}"{{if eq .ID $d.Task}} selected{{end}}>{{taskkey .ID}} {{.Title}}</option>{{end}}
+      </select>
+    </label>
+    <label class="field">Day <input type="date" name="day" value="{{$d.Day}}" max="{{$d.Today}}" required></label>
+    <label class="field">Hours <input type="text" name="hours" value="{{$d.Hours}}" required maxlength="10" inputmode="decimal" placeholder="1.5 or 1:30" autocomplete="off"></label>
+    <label class="field">What did you do? <input type="text" name="note" value="{{$d.Note}}" required maxlength="500" autocomplete="off"></label>
+    <button class="btn btn-primary">Log time</button>
+  </form>
+</section>
+{{end}}

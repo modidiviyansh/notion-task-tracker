@@ -525,24 +525,24 @@ func TestTheWholeProduct(t *testing.T) {
 		t.Errorf("document search found nothing")
 	}
 
-	// UpHours: from the task page and from the week view, submit, send back,
-	// submit again, approve.
+	// UpHours: from the task page and from the diary, submit the day, send it
+	// back, submit again, approve.
 	if p := mira.did("/tasks/"+gate, "/hours", v("day", today, "hours", "1.5", "note", "sanding")); p.path != "/tasks/"+gate+"#hours" {
 		t.Errorf("logging from the task page went to %s", p.path)
 	}
-	mira.did("/hours", "/hours", v("task_id", chairs, "day", today, "hours", "0:45"))
-	mira.did("/hours", "/hours/submit", v())
+	diary := "/hours/day?day=" + today
+	mira.did("/hours", diary, v("hours_s"+chairs, "0:45", "note_s"+chairs, "rang the shop", "do", "submit"))
 	queue := "/hours/approvals/" + miraID + "/" + week
 	admin.did(queue, queue+"/reject", v("note", "Which gate?"))
 	if p := mira.open("/hours"); !strings.Contains(p.body, "Which gate?") {
 		t.Errorf("the reason for sending back is not shown")
 	}
-	mira.did("/hours", "/hours/submit", v())
+	mira.did("/hours", diary, v("do", "submit"))
 	admin.did("/hours/approvals", queue+"/approve", v())
-	if p := mira.send("/tasks/"+gate, "/hours", v("day", today, "hours", "1")); p.status != http.StatusSeeOther {
-		t.Errorf("log into a locked week: %d", p.status)
+	if p := mira.send("/tasks/"+gate, "/hours", v("day", today, "hours", "1", "note", "late")); p.status != http.StatusSeeOther {
+		t.Errorf("log into an approved day: %d", p.status)
 	} else if after := mira.follow(p); !strings.Contains(after.body, "flash-error") {
-		t.Errorf("an approved week took more time")
+		t.Errorf("an approved day took more time")
 	}
 	csv := admin.get("/hours/export?from=" + week + "&to=" + today)
 	if csv.status != 200 || !strings.Contains(csv.body, "Mira Member") || !strings.Contains(csv.body, "sanding") {

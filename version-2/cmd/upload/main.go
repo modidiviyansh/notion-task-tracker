@@ -362,7 +362,7 @@ func (v *visitor) act(ctx context.Context) {
 		}
 		v.submit(ctx, kindWrite, "quick add", "/tasks/quick", url.Values{"text": {text}})
 	case roll < 77 && len(v.tasks) > 0:
-		status := v.pick([]string{"todo", "doing", "review", "done"})
+		status := v.pick([]string{"todo", "doing", "review"}) // "done" needs hours
 		v.submit(ctx, kindWrite, "move", "/tasks/"+v.pick(v.tasks)+"/status", url.Values{"status": {status}, "anyway": {"1"}})
 	case roll < 85 && len(v.tasks) > 0:
 		v.submit(ctx, kindComment, "comment", "/tasks/"+v.pick(v.tasks)+"/comments",

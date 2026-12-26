@@ -129,6 +129,7 @@ func TestCompletedAt(t *testing.T) {
 			t.Errorf("after %s: completed_at = %q, want %q", status, got, want)
 		}
 	}
+	f.LogHour(f.Member, id)
 	later := now.Add(48 * time.Hour)
 	step("done", now, core.Stamp(now))
 	step("done", later, core.Stamp(now))

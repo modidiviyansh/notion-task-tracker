@@ -38,9 +38,16 @@ func setup(t *testing.T) env {
 
 func (e env) add(u *core.User, n store.NewTask) int64 {
 	e.t.Helper()
+	finish := n.Status == "done" && n.ParentID == 0
+	if finish {
+		n.Status = ""
+	}
 	id, err := e.s.Create(context.Background(), u, n)
 	if err != nil {
 		e.t.Fatal(err)
+	}
+	if finish {
+		e.Finish(id)
 	}
 	return id
 }

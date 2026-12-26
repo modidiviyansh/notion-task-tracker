@@ -115,7 +115,7 @@ func (h *handler) nextData(ctx context.Context, u *core.User, team bool, page in
 func (h *handler) week(ctx context.Context, u *core.User, now time.Time, d *dayData) error {
 	start := monday(now)
 	minutes := map[string]int{}
-	rows, err := h.app.RDB.QueryContext(ctx, `SELECT day, sum(minutes) FROM time_entries
+	rows, err := h.app.RDB.QueryContext(ctx, `SELECT day, sum(minutes) FROM all_time
 		WHERE user_id = ? AND day BETWEEN ? AND ? GROUP BY day`,
 		u.ID, core.Day(start), core.Day(start.AddDate(0, 0, 6)))
 	if err != nil {
@@ -145,8 +145,14 @@ func (h *handler) week(ctx context.Context, u *core.User, now time.Time, d *dayD
 			Height: minutes[key] * 100 / tallest, Today: key == today,
 		})
 	}
-	err = h.app.RDB.QueryRowContext(ctx, `SELECT status FROM timesheets WHERE user_id = ? AND week_start = ?`,
-		u.ID, core.Day(start)).Scan(&d.Submission)
+	// The week's pill names the state that most needs a look, and its days.
+	err = h.app.RDB.QueryRowContext(ctx, `SELECT status, count(*) FROM diary_days
+		WHERE user_id = ? AND day BETWEEN ? AND ? AND status <> 'draft' GROUP BY status
+		ORDER BY CASE status WHEN 'sent_back' THEN 0 WHEN 'submitted' THEN 1 ELSE 2 END LIMIT 1`,
+		u.ID, core.Day(start), core.Day(start.AddDate(0, 0, 6))).Scan(&d.Submission, &d.SubmissionDays)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}

@@ -173,3 +173,22 @@ func (e *Env) Chats() []string {
 	defer e.mu.Unlock()
 	return slices.Clone(e.chats)
 }
+
+// Finish marks a task done as it was before hours were required, so a test can
+// start from a finished task without logging time that would show in totals.
+func (e *Env) Finish(task int64) {
+	e.t.Helper()
+	at := core.Stamp(e.Now())
+	if _, err := e.DB.Exec(`UPDATE tasks SET status = 'done', completed_at = ? WHERE id = ?`, at, task); err != nil {
+		e.t.Fatalf("coretest: finish: %v", err)
+	}
+}
+
+// LogHour puts one hour, today, on a task for u.
+func (e *Env) LogHour(u *core.User, task int64) {
+	e.t.Helper()
+	if _, err := e.DB.Exec(`INSERT INTO time_entries (user_id, task_id, day, minutes, note, created_at)
+		VALUES (?,?,?,60,'worked on it',?)`, u.ID, task, e.Today(), core.Stamp(e.Now())); err != nil {
+		e.t.Fatalf("coretest: log hour: %v", err)
+	}
+}

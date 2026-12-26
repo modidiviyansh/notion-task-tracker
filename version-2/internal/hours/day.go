@@ -1,6 +1,7 @@
 package hours
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -9,19 +10,33 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"updesk/internal/core"
 	"updesk/internal/store"
 )
 
+// openSize is how many open tasks "Tomorrow" offers.
+const openSize = 50
+
+// dayRow is one line of the diary. Key names it in the form:
+//
+//	t<entry>  time saved on a task
+//	o<id>     saved standup, meeting or other time
+//	s<task>   a task with nothing saved on this day yet
+//	n<number> a standup, meeting or other row not saved yet
 type dayRow struct {
-	EntryID       int64 // 0 for a task not yet logged on this day
+	Key           string
+	Kind          string // task, standup, meeting, other
+	EntryID       int64  // 0 until saved
 	TaskID        int64
 	Minutes       int
-	Hours         string
-	Note          string
-	WasHours      string
+	Hours, Note   string // what the inputs hold
+	WasHours      string // what was saved when the form was made
 	WasNote       string
+	ProjectID     int64
+	WasProject    int64
+	Added         bool // put there by hand and not saved, so it can be taken out
 	Seen          bool // false if the viewer lost sight of a logged task
 	Title         string
 	Status        string
@@ -33,6 +48,9 @@ type dayRow struct {
 	ParentVisible bool
 }
 
+// Saved reports whether the row is in the database.
+func (r dayRow) Saved() bool { return r.EntryID > 0 }
+
 type dayGroup struct {
 	ParentHeader  bool // true when the parent is only a heading for its subtasks
 	ParentID      int64
@@ -42,9 +60,16 @@ type dayGroup struct {
 	Subtasks      []dayRow
 }
 
-type weekDayLink struct {
-	Day     string
-	Minutes int
+type option struct {
+	ID   int64
+	Name string
+}
+
+// pick is an open task that can be chosen for tomorrow.
+type pick struct {
+	ID      int64
+	Title   string
+	On, Was bool
 }
 
 type dayData struct {
@@ -53,30 +78,27 @@ type dayData struct {
 	PrevDay   string
 	NextDay   string // empty when Day >= Today
 	Week      string // Monday of Day's week
-	End       string // Sunday of Day's week
-	WeekDays  []weekDayLink
+	WeekDays  []weekDay
 	WeekTotal int
-	DayTotal  int
-	Sheet     sheet
-	CanSubmit bool
+	DayTotal  int // what is saved
+	State     weekDay
 	Editable  bool
-	Groups    []dayGroup
-	Pager     core.Pager
-	Tasks     []taskOption
-	Picked    int64
-	SentBack  []string
-	Waiting   int
-	SaveError string
-	AddTyped  typed
-}
 
-func (h *handler) hours(w http.ResponseWriter, r *http.Request, u *core.User) {
-	q := r.URL.Query()
-	if q.Has("week") || q.Get("view") == "week" {
-		h.week(w, r, u)
-		return
-	}
-	h.day(w, r, u)
+	Groups   []dayGroup // task rows
+	Others   []dayRow   // standups, meetings and other work
+	Done     []dayRow   // what is saved, for the standup
+	Projects []option
+	Tasks    []taskOption
+	Picked   int64 // the task asked for, preselected to add
+
+	Blockers, WasBlockers string
+	Open                  []pick
+
+	SentBack      []string
+	Waiting       int
+	Error, Notice string
+	Unsaved       bool   // the form holds something that is not saved
+	Focus         string // the row just added
 }
 
 func (h *handler) day(w http.ResponseWriter, r *http.Request, u *core.User) {
@@ -87,8 +109,25 @@ func (h *handler) day(w http.ResponseWriter, r *http.Request, u *core.User) {
 	h.renderDay(w, r, u, dayStr, dayData{Picked: id(r.URL.Query().Get("task"))}, nil, http.StatusOK)
 }
 
-func (h *handler) loadDay(r *http.Request, u *core.User, dayStr string) (dayData, error) {
-	ctx := r.Context()
+// renderDay shows one day of u's own. extra carries messages; posted is a form
+// that came back, so that nothing typed is lost.
+func (h *handler) renderDay(w http.ResponseWriter, r *http.Request, u *core.User, dayStr string, extra dayData, posted url.Values, status int) {
+	if posted != nil {
+		extra.Picked = id(posted.Get("add_task"))
+	}
+	d, err := h.loadDay(r.Context(), u, dayStr, extra.Picked, posted)
+	if err != nil {
+		h.app.ServerError(w, r, err)
+		return
+	}
+	d.Picked, d.Error, d.Notice, d.Focus = extra.Picked, extra.Error, extra.Notice, extra.Focus
+	d.Unsaved = posted != nil && unsaved(posted)
+	h.views.Render(w, r, u, "day.html", core.Page{Title: "UpHours", Nav: "hours", Data: d, Status: status})
+}
+
+// loadDay reads one day of u's own. picked is offered to add, whatever it is, and
+// posted, if a form came back, is laid over what is saved.
+func (h *handler) loadDay(ctx context.Context, u *core.User, dayStr string, picked int64, posted url.Values) (dayData, error) {
 	dayTime, _ := core.ParseDay(dayStr)
 	start := monday(dayTime)
 	today := h.app.Today()
@@ -97,43 +136,67 @@ func (h *handler) loadDay(r *http.Request, u *core.User, dayStr string) (dayData
 		Today:   today,
 		PrevDay: core.Day(dayTime.AddDate(0, 0, -1)),
 		Week:    core.Day(start),
-		End:     core.Day(start.AddDate(0, 0, 6)),
+		State:   weekDay{Day: dayStr, Status: store.DayDraft},
 	}
 	if dayStr < today {
 		d.NextDay = core.Day(dayTime.AddDate(0, 0, 1))
 	}
 	var err error
-	if d.Sheet, err = readSheet(ctx, h.app.RDB, u.ID, d.Week); err != nil {
+	if d.WeekDays, d.WeekTotal, err = h.days(ctx, u.ID, start); err != nil {
 		return d, err
 	}
-	totals := map[string]int{}
-	trows, err := h.app.RDB.QueryContext(ctx, `SELECT day, sum(minutes) FROM time_entries
-		WHERE user_id = ? AND day BETWEEN ? AND ? GROUP BY day`, u.ID, d.Week, d.End)
+	for _, wd := range d.WeekDays {
+		if wd.Day == dayStr {
+			d.State, d.DayTotal = wd, wd.Minutes
+		}
+	}
+	d.Editable = !store.DayLocked(d.State.Status) && dayStr <= today
+	d.Blockers, d.WasBlockers = d.State.Blockers, d.State.Blockers
+
+	rows, err := h.savedRows(ctx, u, dayStr)
 	if err != nil {
 		return d, err
 	}
-	defer trows.Close()
-	for trows.Next() {
-		var day string
-		var m int
-		if err := trows.Scan(&day, &m); err != nil {
+	d.Done = slices.Clone(rows)
+	if d.Editable {
+		suggested, err := h.suggestions(ctx, u, dayStr)
+		if err != nil {
 			return d, err
 		}
-		totals[day] = m
-		d.WeekTotal += m
+		rows = append(rows, suggested...)
+		if posted != nil {
+			if rows, err = h.overlay(ctx, u, rows, posted); err != nil {
+				return d, err
+			}
+		}
+		if d.Open, err = h.openTasks(ctx, u); err != nil {
+			return d, err
+		}
+		if posted != nil {
+			overlayStandup(&d, posted)
+		}
+		if d.Projects, err = h.projects(ctx, u.ID, dayStr); err != nil {
+			return d, err
+		}
+		if d.Tasks, err = h.picker(ctx, u, picked); err != nil {
+			return d, err
+		}
 	}
-	if err := trows.Err(); err != nil {
-		return d, err
+	var tasks []dayRow
+	for _, r := range rows {
+		if r.Kind == "task" {
+			tasks = append(tasks, r)
+		} else {
+			d.Others = append(d.Others, r)
+		}
 	}
-	trows.Close()
-	d.DayTotal = totals[dayStr]
-	for i := range 7 {
-		day := core.Day(start.AddDate(0, 0, i))
-		d.WeekDays = append(d.WeekDays, weekDayLink{day, totals[day]})
-	}
-	d.CanSubmit = !d.Sheet.Locked() && d.WeekTotal > 0 && !start.After(h.thisWeek())
-	d.Editable = !d.Sheet.Locked() && dayStr <= today
+	d.Groups = groupDayRows(tasks)
+	d.SentBack, d.Waiting, err = h.meta(ctx, u, dayStr)
+	return d, err
+}
 
+// savedRows reads what u has saved for a day: task time, then the rest.
+func (h *handler) savedRows(ctx context.Context, u *core.User, dayStr string) ([]dayRow, error) {
 	vis, visArgs := store.Visible(u, "t")
 	parentVis, pArgs := store.Visible(u, "pt")
 	args := slices.Concat(visArgs, pArgs, []any{u.ID, dayStr})
@@ -151,18 +214,19 @@ func (h *handler) loadDay(r *http.Request, u *core.User, dayStr string) (dayData
 		WHERE e.user_id = ? AND e.day = ?
 		ORDER BY e.id`, args...)
 	if err != nil {
-		return d, err
+		return nil, err
 	}
 	defer erows.Close()
 	var rows []dayRow
 	for erows.Next() {
-		var row dayRow
+		row := dayRow{Kind: "task"}
 		if err := erows.Scan(&row.EntryID, &row.TaskID, &row.Minutes, &row.Note,
 			&row.Seen, &row.Title, &row.Status, &row.Priority,
 			&row.ParentID, &row.ParentTitle, &row.ParentVisible,
 			&row.Picked, &row.Project); err != nil {
-			return d, err
+			return nil, err
 		}
+		row.Key = "t" + strconv.FormatInt(row.EntryID, 10)
 		row.Hours = formatHours(row.Minutes)
 		row.WasHours, row.WasNote = row.Hours, row.Note
 		if !row.Seen {
@@ -173,48 +237,254 @@ func (h *handler) loadDay(r *http.Request, u *core.User, dayStr string) (dayData
 		rows = append(rows, row)
 	}
 	if err := erows.Err(); err != nil {
-		return d, err
+		return nil, err
 	}
 	erows.Close()
 
-	if d.Editable {
-		sargs := slices.Concat(pArgs, []any{u.ID}, visArgs, []any{u.ID, u.ID, dayStr})
-		srows, err := h.app.RDB.QueryContext(ctx, `SELECT t.id, t.title, t.status, t.priority,
-				COALESCE(t.parent_id, 0), COALESCE(pt.title, ''),
-				CASE WHEN pt.id IS NULL THEN 0 ELSE (`+parentVis+`) END,
-				dp.task_id IS NOT NULL, COALESCE(pr.name, '')
-			FROM tasks t
-			LEFT JOIN tasks pt ON pt.id = t.parent_id
-			LEFT JOIN projects pr ON pr.id = t.project_id
-			LEFT JOIN day_plan dp ON dp.task_id = t.id AND dp.user_id = ?
-			WHERE `+vis+`
-				AND t.status IN ('backlog','todo','doing','review')
-				AND (dp.task_id IS NOT NULL
-					OR t.status = 'doing' AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ?))
-				AND NOT EXISTS (SELECT 1 FROM time_entries e WHERE e.task_id = t.id AND e.user_id = ? AND e.day = ?)
-			ORDER BY t.priority = 0, t.priority, t.id
-			LIMIT 200`, sargs...)
+	orows, err := h.app.RDB.QueryContext(ctx, `SELECT o.id, o.kind, o.minutes, o.note,
+			COALESCE(o.project_id, 0), COALESCE(pr.name, '')
+		FROM other_time o LEFT JOIN projects pr ON pr.id = o.project_id
+		WHERE o.user_id = ? AND o.day = ? ORDER BY o.id`, u.ID, dayStr)
+	if err != nil {
+		return nil, err
+	}
+	defer orows.Close()
+	for orows.Next() {
+		row := dayRow{Seen: true}
+		if err := orows.Scan(&row.EntryID, &row.Kind, &row.Minutes, &row.Note, &row.ProjectID, &row.Project); err != nil {
+			return nil, err
+		}
+		row.Key = "o" + strconv.FormatInt(row.EntryID, 10)
+		row.Hours = formatHours(row.Minutes)
+		row.WasHours, row.WasNote, row.WasProject = row.Hours, row.Note, row.ProjectID
+		rows = append(rows, row)
+	}
+	return rows, orows.Err()
+}
+
+// taskColumns and scanTask read a task as a row not yet logged.
+func taskColumns(u *core.User) (string, []any) {
+	parentVis, args := store.Visible(u, "pt")
+	return `SELECT t.id, t.title, t.status, t.priority,
+			COALESCE(t.parent_id, 0), COALESCE(pt.title, ''),
+			CASE WHEN pt.id IS NULL THEN 0 ELSE (` + parentVis + `) END,
+			dp.task_id IS NOT NULL AND t.status IN ('backlog','todo','doing','review'), COALESCE(pr.name, '')
+		FROM tasks t
+		LEFT JOIN tasks pt ON pt.id = t.parent_id
+		LEFT JOIN projects pr ON pr.id = t.project_id
+		LEFT JOIN day_plan dp ON dp.task_id = t.id AND dp.user_id = ?`, append(args, u.ID)
+}
+
+func scanTask(scan func(...any) error) (dayRow, error) {
+	row := dayRow{Kind: "task", Seen: true}
+	err := scan(&row.TaskID, &row.Title, &row.Status, &row.Priority,
+		&row.ParentID, &row.ParentTitle, &row.ParentVisible, &row.Picked, &row.Project)
+	row.Key = "s" + strconv.FormatInt(row.TaskID, 10)
+	return row, err
+}
+
+// suggestions are the tasks listed before anything is typed: picked, in progress
+// and finished on that day, with nothing of u's saved on it yet.
+func (h *handler) suggestions(ctx context.Context, u *core.User, dayStr string) ([]dayRow, error) {
+	from, _ := core.ParseDay(dayStr)
+	query, args := taskColumns(u)
+	vis, visArgs := store.Visible(u, "t")
+	args = slices.Concat(args, visArgs, []any{u.ID, core.Stamp(from), core.Stamp(from.AddDate(0, 0, 1)), u.ID, u.ID, dayStr})
+	rows, err := h.app.RDB.QueryContext(ctx, query+` WHERE `+vis+`
+			AND (t.status IN ('backlog','todo','doing','review')
+					AND (dp.task_id IS NOT NULL
+						OR t.status = 'doing' AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ?))
+				OR t.status = 'done' AND t.completed_at >= ? AND t.completed_at < ?
+					AND (dp.task_id IS NOT NULL
+						OR EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ?)))
+			AND NOT EXISTS (SELECT 1 FROM time_entries e WHERE e.task_id = t.id AND e.user_id = ? AND e.day = ?)
+		ORDER BY t.priority = 0, t.priority, t.id
+		LIMIT 200`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []dayRow
+	for rows.Next() {
+		row, err := scanTask(rows.Scan)
 		if err != nil {
-			return d, err
+			return nil, err
 		}
-		defer srows.Close()
-		for srows.Next() {
-			var row dayRow
-			row.Seen = true
-			if err := srows.Scan(&row.TaskID, &row.Title, &row.Status, &row.Priority,
-				&row.ParentID, &row.ParentTitle, &row.ParentVisible,
-				&row.Picked, &row.Project); err != nil {
-				return d, err
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// overlay puts what was typed back on the rows. A saved row that was not touched
+// shows what is saved now; a touched one keeps what it was made from, so that a
+// change made elsewhere meanwhile is still noticed.
+func (h *handler) overlay(ctx context.Context, u *core.User, rows []dayRow, posted url.Values) ([]dayRow, error) {
+	at := map[string]int{}
+	for i, r := range rows {
+		at[r.Key] = i
+	}
+	done := map[string]bool{}
+	for _, key := range posted["row"] {
+		kind, n, ok := splitKey(key)
+		if !ok || done[key] {
+			continue
+		}
+		done[key] = true
+		hours, note := posted.Get("hours_"+key), posted.Get("note_"+key)
+		project := id(posted.Get("project_" + key))
+		if i, ok := at[key]; ok {
+			r := &rows[i]
+			if r.Saved() {
+				if !r.Seen || !touched(posted, key) {
+					continue
+				}
+				r.WasHours, r.WasNote = posted.Get("was_hours_"+key), posted.Get("was_note_"+key)
+				r.WasProject = id(posted.Get("was_project_" + key))
 			}
-			rows = append(rows, row)
+			r.Hours, r.Note, r.ProjectID = hours, note, project
+			continue
 		}
-		if err := srows.Err(); err != nil {
-			return d, err
+		switch kind {
+		case 's':
+			query, args := taskColumns(u)
+			vis, visArgs := store.Visible(u, "t")
+			row, err := scanTask(h.app.RDB.QueryRowContext(ctx, query+` WHERE t.id = ? AND `+vis,
+				slices.Concat(args, []any{n}, visArgs)...).Scan)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			row.Added, row.Hours, row.Note = true, hours, note
+			rows = append(rows, row)
+		case 'n':
+			if k := posted.Get("kind_" + key); otherKind(k) {
+				rows = append(rows, dayRow{Key: key, Kind: k, Seen: true, Added: true,
+					Hours: hours, Note: note, ProjectID: project})
+			}
 		}
 	}
+	return rows, nil
+}
 
-	d.Groups, d.Pager = paginateDayGroups(r, groupDayRows(rows))
-	return d, nil
+func overlayStandup(d *dayData, posted url.Values) {
+	if posted.Has("blockers") && cleanBlock(posted.Get("blockers")) != cleanBlock(posted.Get("was_blockers")) {
+		d.Blockers, d.WasBlockers = posted.Get("blockers"), posted.Get("was_blockers")
+	}
+	for i := range d.Open {
+		p := &d.Open[i]
+		key := strconv.FormatInt(p.ID, 10)
+		on, was := slices.Contains(posted["pick"], key), slices.Contains(posted["was_pick"], key)
+		if on != was {
+			p.On, p.Was = on, was
+		}
+	}
+}
+
+// openTasks are u's open tasks, the picked ones first: the same picks as My day.
+func (h *handler) openTasks(ctx context.Context, u *core.User) ([]pick, error) {
+	vis, visArgs := store.Visible(u, "t")
+	args := slices.Concat([]any{u.ID}, visArgs, []any{u.ID, openSize})
+	rows, err := h.app.RDB.QueryContext(ctx, `SELECT t.id, t.title, dp.task_id IS NOT NULL
+		FROM tasks t LEFT JOIN day_plan dp ON dp.task_id = t.id AND dp.user_id = ?
+		WHERE `+vis+` AND t.status IN ('backlog','todo','doing','review')
+			AND (dp.task_id IS NOT NULL OR EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id AND a.user_id = ?))
+		ORDER BY dp.task_id IS NULL, t.status = 'doing' DESC, t.priority = 0, t.priority, t.id
+		LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []pick
+	for rows.Next() {
+		var p pick
+		if err := rows.Scan(&p.ID, &p.Title, &p.On); err != nil {
+			return nil, err
+		}
+		p.Was = p.On
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// projects are the ones a meeting or other row can name.
+func (h *handler) projects(ctx context.Context, user int64, dayStr string) ([]option, error) {
+	rows, err := h.app.RDB.QueryContext(ctx, `SELECT id, name FROM projects
+		WHERE archived = 0 OR id IN (SELECT project_id FROM other_time WHERE user_id = ? AND day = ?)
+		ORDER BY name COLLATE NOCASE, id LIMIT 200`, user, dayStr)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []option
+	for rows.Next() {
+		var o option
+		if err := rows.Scan(&o.ID, &o.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// splitKey reads a row's key.
+func splitKey(key string) (kind byte, n int64, ok bool) {
+	if len(key) < 2 || !strings.ContainsRune("tosn", rune(key[0])) {
+		return 0, 0, false
+	}
+	n, err := strconv.ParseInt(key[1:], 10, 64)
+	return key[0], n, err == nil && n >= 0
+}
+
+func otherKind(k string) bool { return k == "standup" || k == "meeting" || k == "other" }
+
+// touched reports whether a saved row differs from what the form was made with.
+// A row whose hours were not sent at all was not touched: only an emptied box
+// removes an entry.
+func touched(f url.Values, key string) bool {
+	if !f.Has("hours_" + key) {
+		return false
+	}
+	return strings.TrimSpace(f.Get("hours_"+key)) != strings.TrimSpace(f.Get("was_hours_"+key)) ||
+		f.Get("note_"+key) != f.Get("was_note_"+key) ||
+		id(f.Get("project_"+key)) != id(f.Get("was_project_"+key))
+}
+
+// unsaved reports whether the form holds anything that is not in the database.
+func unsaved(f url.Values) bool {
+	for _, key := range f["row"] {
+		kind, _, ok := splitKey(key)
+		switch {
+		case !ok:
+		case kind == 'n':
+			return true
+		case kind == 's':
+			if strings.TrimSpace(f.Get("hours_"+key)+f.Get("note_"+key)) != "" {
+				return true
+			}
+		case touched(f, key):
+			return true
+		}
+	}
+	if cleanBlock(f.Get("blockers")) != cleanBlock(f.Get("was_blockers")) {
+		return true
+	}
+	on, was := slices.Clone(f["pick"]), slices.Clone(f["was_pick"])
+	slices.Sort(on)
+	slices.Sort(was)
+	return !slices.Equal(on, was)
+}
+
+// cleanBlock tidies the blockers box, which may hold several lines.
+func cleanBlock(s string) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\r\n", "\n")
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, s))
 }
 
 // groupDayRows nests subtasks under their parents and orders groups deterministically.
@@ -306,280 +576,4 @@ func groupDayRows(rows []dayRow) []dayGroup {
 		out[i] = *g
 	}
 	return out
-}
-
-func paginateDayGroups(r *http.Request, groups []dayGroup) ([]dayGroup, core.Pager) {
-	offset := (core.PageNumber(r) - 1) * core.PageSize
-	limit := core.PageSize
-	pos := 0
-	hasNext := false
-	var out []dayGroup
-
-	for _, g := range groups {
-		var pg dayGroup
-		pg.ParentHeader = g.ParentHeader
-		pg.ParentID = g.ParentID
-		pg.ParentTitle = g.ParentTitle
-		pg.ParentVisible = g.ParentVisible
-
-		for _, row := range g.Rows {
-			if pos >= offset && pos < offset+limit {
-				pg.Rows = append(pg.Rows, row)
-			} else if pos >= offset+limit {
-				hasNext = true
-			}
-			pos++
-		}
-		for _, sub := range g.Subtasks {
-			if pos >= offset && pos < offset+limit {
-				pg.Subtasks = append(pg.Subtasks, sub)
-			} else if pos >= offset+limit {
-				hasNext = true
-			}
-			pos++
-		}
-		if len(pg.Rows) > 0 || len(pg.Subtasks) > 0 {
-			if len(pg.Rows) == 0 && len(pg.Subtasks) > 0 && pg.ParentID > 0 {
-				pg.ParentHeader = true
-			}
-			out = append(out, pg)
-		}
-	}
-	return out, core.NewPager(r, hasNext)
-}
-
-func overlayDayForm(groups []dayGroup, posted *url.Values) {
-	if posted == nil {
-		return
-	}
-	apply := func(r *dayRow) {
-		if r.EntryID > 0 {
-			k := strconv.FormatInt(r.EntryID, 10)
-			if posted.Has("entry_hours_" + k) {
-				r.Hours = posted.Get("entry_hours_" + k)
-			}
-			if posted.Has("entry_note_" + k) {
-				r.Note = posted.Get("entry_note_" + k)
-			}
-		} else if r.TaskID > 0 {
-			k := strconv.FormatInt(r.TaskID, 10)
-			if posted.Has("task_hours_" + k) {
-				r.Hours = posted.Get("task_hours_" + k)
-			}
-			if posted.Has("task_note_" + k) {
-				r.Note = posted.Get("task_note_" + k)
-			}
-		}
-	}
-	for i := range groups {
-		for j := range groups[i].Rows {
-			apply(&groups[i].Rows[j])
-		}
-		for j := range groups[i].Subtasks {
-			apply(&groups[i].Subtasks[j])
-		}
-	}
-}
-
-func (h *handler) renderDay(w http.ResponseWriter, r *http.Request, u *core.User, dayStr string, d dayData, posted *url.Values, status int) {
-	ctx := r.Context()
-	loaded, err := h.loadDay(r, u, dayStr)
-	if err != nil {
-		h.app.ServerError(w, r, err)
-		return
-	}
-	loaded.Picked = d.Picked
-	loaded.SaveError = d.SaveError
-	loaded.AddTyped = d.AddTyped
-	overlayDayForm(loaded.Groups, posted)
-
-	if loaded.Editable || loaded.AddTyped.Error != "" {
-		if loaded.Tasks, err = h.picker(ctx, u, loaded.Picked); err != nil {
-			h.app.ServerError(w, r, err)
-			return
-		}
-	}
-	if loaded.SentBack, loaded.Waiting, err = h.meta(ctx, u, loaded.Week); err != nil {
-		h.app.ServerError(w, r, err)
-		return
-	}
-	h.views.Render(w, r, u, "day.html", core.Page{Title: "UpHours", Nav: "hours", Data: loaded, Status: status})
-}
-
-// saveDay saves edits, removals and new entries from the one-screen daily
-// sheet in a single transaction.
-func (h *handler) saveDay(w http.ResponseWriter, r *http.Request, u *core.User) {
-	ctx := r.Context()
-	dayText := strings.TrimSpace(r.PostFormValue("day"))
-	day, ok := parseDay(dayText)
-	today := h.app.Today()
-	if !ok {
-		h.renderDay(w, r, u, today, dayData{SaveError: "Choose a day."}, nil, http.StatusBadRequest)
-		return
-	}
-	dayStr := core.Day(day)
-	if dayStr > today {
-		as := r.Clone(ctx)
-		as.URL.RawQuery = "day=" + dayStr
-		h.renderDay(w, as, u, dayStr, dayData{SaveError: "That day has not happened yet."}, nil, http.StatusBadRequest)
-		return
-	}
-	week := core.Day(monday(day))
-
-	var locked bool
-	var dayTotal int
-	err := h.app.Tx(ctx, func(tx *sql.Tx) error {
-		if err := open(ctx, tx, u.ID, week); err != nil {
-			locked = true
-			return err
-		}
-		nowStamp := core.Stamp(h.app.Now())
-
-		seenEntry := map[int64]bool{}
-		for _, rawID := range r.PostForm["entry_id"] {
-			eid := id(rawID)
-			if eid == 0 {
-				return errNotFound
-			}
-			if seenEntry[eid] {
-				continue
-			}
-			seenEntry[eid] = true
-
-			rawHours := strings.TrimSpace(r.PostFormValue("entry_hours_" + rawID))
-			rawNote := r.PostFormValue("entry_note_" + rawID)
-			hasWas := r.PostForm.Has("was_entry_hours_"+rawID) || r.PostForm.Has("was_entry_note_"+rawID)
-			wasHours := strings.TrimSpace(r.PostFormValue("was_entry_hours_" + rawID))
-			wasNote := r.PostFormValue("was_entry_note_" + rawID)
-			if hasWas && rawHours == wasHours && rawNote == wasNote {
-				continue
-			}
-
-			var taskID int64
-			var entryDay string
-			var curMin int
-			var curNote string
-			err := tx.QueryRowContext(ctx, `SELECT task_id, day, minutes, note FROM time_entries WHERE id = ? AND user_id = ?`,
-				eid, u.ID).Scan(&taskID, &entryDay, &curMin, &curNote)
-			if errors.Is(err, sql.ErrNoRows) || err == nil && entryDay != dayStr {
-				return errNotFound
-			}
-			if err != nil {
-				return err
-			}
-			if hasWas {
-				wasMin, werr := parseMinutes(wasHours)
-				cleanWasNote, nerr := cleanNote(wasNote)
-				if werr != nil || nerr != nil || wasMin != curMin || cleanWasNote != curNote {
-					canSee, serr := store.CanSee(ctx, tx, u, taskID)
-					if serr != nil {
-						return serr
-					}
-					if !canSee {
-						return errNotFound
-					}
-					return refusal("Your hours for " + core.Key(taskID) + " changed since you opened this page. Reload to see the latest.")
-				}
-			}
-			if rawHours == "" {
-				if _, err := tx.ExecContext(ctx, `DELETE FROM time_entries WHERE id = ? AND user_id = ?`, eid, u.ID); err != nil {
-					return err
-				}
-				continue
-			}
-
-			canSee, err := store.CanSee(ctx, tx, u, taskID)
-			if err != nil {
-				return err
-			}
-			if !canSee {
-				return errNotFound
-			}
-			note, err := cleanNote(rawNote)
-			if err != nil {
-				return err
-			}
-			minutes, err := parseMinutes(rawHours)
-			if err != nil {
-				return err
-			}
-			if minutes != curMin || note != curNote {
-				if _, err := tx.ExecContext(ctx, `UPDATE time_entries SET minutes = ?, note = ? WHERE id = ? AND user_id = ?`,
-					minutes, note, eid, u.ID); err != nil {
-					return err
-				}
-			}
-		}
-
-		seenTask := map[int64]bool{}
-		for _, rawID := range r.PostForm["task_id"] {
-			tid := id(rawID)
-			if tid > 0 && seenTask[tid] {
-				continue
-			}
-			if tid > 0 {
-				seenTask[tid] = true
-			}
-			rawHours := strings.TrimSpace(r.PostFormValue("task_hours_" + rawID))
-			rawNote := r.PostFormValue("task_note_" + rawID)
-			if rawHours == "" && strings.TrimSpace(rawNote) == "" {
-				continue
-			}
-			if tid == 0 {
-				return errNotFound
-			}
-			canSee, err := store.CanSee(ctx, tx, u, tid)
-			if err != nil {
-				return err
-			}
-			if !canSee {
-				return errNotFound
-			}
-			note, err := cleanNote(rawNote)
-			if err != nil {
-				return err
-			}
-			if rawHours == "" {
-				return refusal("Enter hours for " + core.Key(tid) + ", or clear the note.")
-			}
-			minutes, err := parseMinutes(rawHours)
-			if err != nil {
-				return err
-			}
-			var existing int
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM time_entries WHERE user_id = ? AND task_id = ? AND day = ?`,
-				u.ID, tid, dayStr).Scan(&existing); err != nil {
-				return err
-			}
-			if existing > 0 {
-				return refusal("Hours for " + core.Key(tid) + " were already logged on that day. Reload to edit them.")
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO time_entries (user_id, task_id, day, minutes, note, created_at)
-				VALUES (?,?,?,?,?,?)`, u.ID, tid, dayStr, minutes, note, nowStamp); err != nil {
-				return err
-			}
-		}
-
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(sum(minutes), 0) FROM time_entries WHERE user_id = ? AND day = ?`,
-			u.ID, dayStr).Scan(&dayTotal); err != nil {
-			return err
-		}
-		if dayTotal > maxDayMinutes {
-			return refusal("A day holds 24 hours. Those entries total " + core.FormatMinutes(dayTotal) + ".")
-		}
-		return nil
-	})
-
-	var no refusal
-	if errors.As(err, &no) && !locked {
-		as := r.Clone(ctx)
-		as.URL.RawQuery = "day=" + dayStr
-		h.renderDay(w, as, u, dayStr, dayData{SaveError: string(no)}, &r.PostForm, http.StatusBadRequest)
-		return
-	}
-	msg := "Saved."
-	if dayTotal > 0 {
-		msg = "Saved. " + core.FormatMinutes(dayTotal) + " logged."
-	}
-	h.done(w, r, u, dayURL(dayStr), msg, err)
 }

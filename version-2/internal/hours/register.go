@@ -1,7 +1,8 @@
-// Package hours: UpHours. A person logs time against tasks they can see,
-// submits a week, and an admin or a team manager (core.Decides says whose)
-// approves it or sends it back. A submitted or approved week is locked. Every
-// write checks its rules and changes the row in one write transaction.
+// Package hours: UpHours, the daily diary. A person writes their own day (tasks,
+// standups, meetings and other work), saves it as a draft and submits it, which
+// locks it. An admin or a team manager (core.Decides says whose) approves a
+// week's submitted days together or sends them back. Every write checks its
+// rules and changes the rows in one write transaction.
 package hours
 
 import (
@@ -12,6 +13,7 @@ import (
 	"strconv"
 
 	"updesk/internal/core"
+	"updesk/internal/store"
 )
 
 //go:embed templates/*.html static/*
@@ -19,6 +21,7 @@ var files embed.FS
 
 type handler struct {
 	app   *core.App
+	store *store.Store
 	views *core.Views
 }
 
@@ -29,15 +32,16 @@ func Register(app *core.App) {
 		panic(err)
 	}
 	app.Static("hours", static)
-	h := &handler{app: app}
+	h := &handler{app: app, store: store.New(app)}
 	h.views = app.ViewsFunc(files, funcs, "templates/*.html")
 
 	app.Page("GET /hours", h.hours)
 	app.Page("POST /hours", h.add)
+	app.Page("GET /hours/day", h.day) // a reload after a form came back
 	app.Page("POST /hours/day", h.saveDay)
-	app.Page("POST /hours/submit", h.submit)
-	app.Page("POST /hours/{id}/delete", h.remove)
+	app.Page("POST /hours/reopen", h.reopen)
 
+	app.LeadPage("GET /hours/team", h.team)
 	app.LeadPage("GET /hours/approvals", h.queue)
 	app.LeadPage("GET /hours/approvals/{user}/{week}", h.review)
 	app.LeadPage("POST /hours/approvals/{user}/{week}/approve", h.approve)
@@ -45,22 +49,17 @@ func Register(app *core.App) {
 	app.AdminPage("GET /hours/export", h.export)
 }
 
-// refusal is a message for the person who asked, not a fault.
-type refusal string
-
-func (e refusal) Error() string { return string(e) }
-
 var errNotFound = errors.New("not found")
 
 // done reports the outcome of a change and goes back.
 func (h *handler) done(w http.ResponseWriter, r *http.Request, u *core.User, back, ok string, err error) {
-	var no refusal
+	var no store.InputError
 	switch {
 	case err == nil:
 		h.app.Flash(w, "ok", ok)
 	case errors.As(err, &no):
 		h.app.Flash(w, "error", string(no))
-	case errors.Is(err, errNotFound):
+	case errors.Is(err, errNotFound), errors.Is(err, store.ErrNotFound):
 		h.app.NotFound(w, r, u)
 		return
 	default:

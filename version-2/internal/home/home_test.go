@@ -271,19 +271,48 @@ func TestWeekHoursAreMineAndThisWeek(t *testing.T) {
 	log(env.Member, mine, "2026-12-20", 600) // last week
 	log(env.Member, mine, "2026-12-28", 600) // next week
 	log(env.Other, theirs, "2026-12-22", 600)
-	exec(t, env, `INSERT INTO timesheets (user_id, week_start, status, submitted_at) VALUES (?,'2026-12-21','submitted',?)`,
-		env.Member.ID, core.Stamp(now))
-
-	data, _, err := (&handler{app: env.App, store: store.New(env.App)}).nextData(ctx, env.Member, false, 1)
-	if err != nil {
-		t.Fatal(err)
+	// A meeting is time too, though it has no task.
+	meet := func(u *core.User, day string, minutes int) {
+		exec(t, env, `INSERT INTO other_time (user_id, day, kind, minutes, note, created_at)
+			VALUES (?,?,'meeting',?,'planning',?)`, u.ID, day, minutes, core.Stamp(now))
 	}
-	d := data.Day
-	if d.Minutes != 120 || len(d.Week) != 7 || d.Week[0].Minutes != 90 || d.Week[6].Minutes != 30 ||
-		!d.Week[1].Today || d.Submission != "submitted" {
+	meet(env.Member, "2026-12-22", 45)
+	meet(env.Other, "2026-12-21", 600)
+	mark := func(u *core.User, day, status string) {
+		exec(t, env, `INSERT INTO diary_days (user_id, day, status) VALUES (?,?,?)
+			ON CONFLICT (user_id, day) DO UPDATE SET status = excluded.status`, u.ID, day, status)
+	}
+	mark(env.Other, "2026-12-22", "sent_back")
+	mark(env.Member, "2026-12-18", "sent_back") // last week
+
+	read := func() dayData {
+		data, _, err := (&handler{app: env.App, store: store.New(env.App)}).nextData(ctx, env.Member, false, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data.Day
+	}
+	d := read()
+	if d.Minutes != 165 || len(d.Week) != 7 || d.Week[0].Minutes != 90 || d.Week[1].Minutes != 45 ||
+		d.Week[6].Minutes != 30 || !d.Week[1].Today || d.Submission != "" {
 		t.Errorf("week: %d %+v %q", d.Minutes, d.Week, d.Submission)
 	}
-	has(t, body(t, env.Get(env.Member, "/"), http.StatusOK), "2h", "Submitted")
+	for _, c := range []struct {
+		day, status, state string
+		days               int
+		pill               string
+	}{
+		{"2026-12-21", "approved", "approved", 1, "1 day approved"},
+		{"2026-12-22", "submitted", "submitted", 1, "1 day submitted"},
+		{"2026-12-23", "submitted", "submitted", 2, "2 days submitted"},
+		{"2026-12-24", "sent_back", "sent_back", 1, "1 day sent back"},
+	} {
+		mark(env.Member, c.day, c.status)
+		if d = read(); d.Submission != c.state || d.SubmissionDays != c.days {
+			t.Errorf("after %s: %q %d", c.day, d.Submission, d.SubmissionDays)
+		}
+		has(t, body(t, env.Get(env.Member, "/"), http.StatusOK), "2h 45m", c.pill)
+	}
 }
 
 func TestLinksAreSeededOnce(t *testing.T) {

@@ -192,7 +192,7 @@
       <input type="hidden" name="next" value="{{$next}}">
       <label class="field">Day <input type="date" name="day" value="{{today}}" max="{{today}}" required></label>
       <label class="field">Hours <input type="text" name="hours" inputmode="decimal" required maxlength="6" placeholder="1.5" autocomplete="off"></label>
-      <label class="field wide">Note <input type="text" name="note" maxlength="500" autocomplete="off"></label>
+      <label class="field wide">What did you do? <input type="text" name="note" required maxlength="500" autocomplete="off"></label>
       <button class="btn btn-sm">Log time</button>
     </form>
     {{if .Hours}}<ul class="list">

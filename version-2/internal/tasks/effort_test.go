@@ -59,6 +59,7 @@ func TestExpectedHours(t *testing.T) {
 
 	// A repeat keeps the expected hours.
 	r := e.add(e.Member, store.NewTask{Title: "Weekly report", Repeat: "weekly", DueDate: "2026-03-10", Expected: 45})
+	e.LogHour(e.Member, r)
 	if err := e.s.SetStatus(ctx, e.Member, r, "done"); err != nil {
 		t.Fatal(err)
 	}

@@ -19,6 +19,14 @@
 </header>
 
 {{with .Data.Day}}
+{{with .Due}}<div class="diary-dues">
+  {{range .}}<p class="diary-due{{if .SentBack}} is-sent-back{{end}}">
+    {{if .SentBack}}<span>{{.Label}} was sent back{{if .More}}, and {{.More}} more {{if eq .More 1}}day{{else}}days{{end}}{{end}}{{if .Note}}: {{.Note}}{{end}}</span>
+    <a href="/hours?day={{.Day}}">Fix and submit</a>
+    {{else}}<span>{{if .Today}}Today is not submitted yet.{{else}}{{.Label}} is not submitted.{{end}}</span>
+    <a href="/hours?day={{.Day}}">Write your diary</a>{{end}}
+  </p>{{end}}
+</div>{{end}}
 {{if .Lanes}}
 <div class="lanes">
   {{range $i, $lane := .Lanes}}
@@ -65,7 +73,7 @@
   <section class="card" aria-labelledby="hours-title">
     <div class="row between">
       <p class="kicker" id="hours-title">This week</p>
-      {{if eq .Submission "submitted"}}<span class="pill pill-warn">Submitted</span>{{else if eq .Submission "approved"}}<span class="pill pill-ok">Approved</span>{{else if eq .Submission "rejected"}}<span class="pill pill-bad">Sent back</span>{{end}}
+      {{if .Submission}}<span class="pill {{if eq .Submission "sent_back"}}pill-bad{{else if eq .Submission "submitted"}}pill-warn{{else}}pill-ok{{end}}">{{.SubmissionDays}} {{if eq .SubmissionDays 1}}day{{else}}days{{end}} {{if eq .Submission "sent_back"}}sent back{{else}}{{.Submission}}{{end}}</span>{{end}}
     </div>
     <div class="day-hours">
       <p class="hours-total">{{duration .Minutes}}</p>

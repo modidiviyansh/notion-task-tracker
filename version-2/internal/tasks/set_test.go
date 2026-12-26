@@ -58,6 +58,7 @@ func TestSetFromAListAndUndo(t *testing.T) {
 		}
 		return strings.Join([]string{task.Status, id64(int64(task.Priority)), task.DueDate, owners, today}, "|")
 	}
+	e.LogHour(e.Member, id)
 	const start = "todo|3|2026-03-12|Mira Member|no"
 	if got := state(); got != start {
 		t.Fatal(got)
@@ -246,6 +247,7 @@ func TestUndoOfReopenKeepsTheCompletionTime(t *testing.T) {
 	}
 
 	// Once the task has moved on, finishing it is finishing it now.
+	e.LogHour(e.Member, id)
 	e.post(e.Member, path, set("status", "todo"), 303)
 	e.post(e.Member, path, set("status", "doing"), 303)
 	e.post(e.Member, path, set("status", "done"), 303)
@@ -265,6 +267,7 @@ func TestDoneAsksFirstWhileSubtasksAreOpen(t *testing.T) {
 	e := setup(t)
 	parent := e.add(e.Member, store.NewTask{Title: "Paint the gate"})
 	child := e.add(e.Member, store.NewTask{Title: "Buy the paint", ParentID: parent})
+	e.LogHour(e.Member, parent) // with hours, only the open subtask is left to ask about
 	path := "/tasks/" + id64(parent)
 	status := func() string { return e.task(parent).Status }
 

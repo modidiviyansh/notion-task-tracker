@@ -2,18 +2,50 @@
 
 {{define "content"}}
 {{with .Data}}
-<section class="card narrow stack">
+<section class="card narrow stack" data-finish>
   <p class="kicker">{{.Task.Key}}</p>
+  {{if .Ask}}
+  <h1>Log your <em>hours.</em></h1>
+  <p><a href="/tasks/{{.Task.ID}}">{{.Task.Title}}</a> needs its time logged before it is done. Nothing has changed yet.</p>
+  {{if .Open}}<p><strong>Subtasks still open.</strong> Logging finishes the task anyway.</p>{{end}}
+  {{else if .Open}}
   <h1>Subtasks still <em>open.</em></h1>
   <p><a href="/tasks/{{.Task.ID}}">{{.Task.Title}}</a> has {{len .Open}} open {{if eq (len .Open) 1}}subtask{{else}}subtasks{{end}}. Finish it anyway? Nothing has changed yet.</p>
-  <ul>
+  {{else}}
+  <h1>Finish <em>it?</em></h1>
+  <p><a href="/tasks/{{.Task.ID}}">{{.Task.Title}}</a> has its hours. Nothing has changed yet.</p>
+  {{end}}
+  {{if .Open}}<ul>
     {{range .Open}}<li><span class="key">{{.Key}}</span> {{.Title}}</li>{{end}}
-  </ul>
+  </ul>{{end}}
+  {{if .NoOwner}}<p class="hint">This task has no owner and no hours yet. Log only the time you spent on it yourself.</p>
+  {{else if .Others}}<p class="hint">{{.Others}} {{if gt (len .Task.Assignees) 1}}have{{else}}has{{end}} not logged hours on this yet. Log only the time you spent on it yourself.</p>{{end}}
+  {{if .Error}}<p class="flash flash-error" role="alert">{{.Error}}</p>{{end}}
+  {{if eq .Locked "submitted"}}<p class="flash flash-error" role="alert">{{date .Day}} is submitted, so it is locked. Reopen it below, or choose another day.</p>
+  {{else if eq .Locked "approved"}}<p class="flash flash-error" role="alert">{{date .Day}} is approved. A lead must send it back before you can add to it. You can also choose another day.</p>{{end}}
+  {{if .Ask}}
+  <form class="stack" method="post" action="{{.Action}}" data-guard>
+    {{template "send-again" .Fields}}
+    <label class="field">Hours <input type="text" name="log_hours" value="{{.Hours}}" inputmode="decimal" required maxlength="20" placeholder="1.5 or 1:30" autocomplete="off" autofocus></label>
+    <label class="field">What did you do? <input type="text" name="log_note" value="{{.Note}}" required maxlength="500" autocomplete="off"></label>
+    <label class="field">Day <input type="date" name="log_day" value="{{.Day}}" max="{{today}}" required data-no-autosubmit></label>
+    <div class="row">
+      <button class="btn btn-primary"{{if .Open}} name="anyway" value="1"{{end}}>Log and finish</button>
+      <a class="btn" href="{{.Cancel}}">Cancel</a>
+    </div>
+  </form>
+  {{else}}
   <form class="row" method="post" action="{{.Action}}">
     {{template "send-again" .Fields}}
-    <button class="btn btn-primary" name="anyway" value="1">Finish anyway</button>
+    <button class="btn btn-primary" name="anyway" value="1">{{if .Open}}Finish anyway{{else}}Finish{{end}}</button>
     <a class="btn" href="{{.Cancel}}" autofocus>Cancel</a>
   </form>
+  {{end}}
+  {{if .Back}}<form method="post" action="/hours/reopen">
+    <input type="hidden" name="day" value="{{.Day}}">
+    <input type="hidden" name="next" value="{{.Back}}">
+    <button class="btn">Reopen {{date .Day}}</button>
+  </form>{{end}}
 </section>
 {{end}}
 {{end}}

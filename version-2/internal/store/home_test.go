@@ -28,7 +28,7 @@ func TestHomeStoreVisibilityAndOrdering(t *testing.T) {
 		t.Errorf("TeamHome(inactive): got %v, want ErrForbidden", err)
 	}
 
-	// Create tasks for Mira in mixed order to verify late -> today -> due -> no date.
+	// Mira's tasks, in mixed order: this week comes by date, the rest wait.
 	mustCreate := func(u *core.User, n store.NewTask) int64 {
 		id, err := s.Create(ctx, u, n)
 		if err != nil {
@@ -59,27 +59,39 @@ func TestHomeStoreVisibilityAndOrdering(t *testing.T) {
 			miraLane = l
 		}
 	}
-	if miraLane.Open != 6 || miraLane.Late != 1 || miraLane.Today != 1 || len(miraLane.Tasks) != 5 || miraLane.More() != 1 {
+	// This week is due from Monday the 21st to the 28th; late-task is older.
+	if miraLane.Open != 6 || len(miraLane.Tasks) != 2 || miraLane.Later() != 4 || miraLane.Suggested || miraLane.Now != nil {
 		t.Fatalf("mira lane: %+v", miraLane)
 	}
-	wantTitles := []string{"late-task", "today-task", "thursday", "next-month", "no-date"}
+	wantTitles := []string{"today-task", "thursday"}
 	for i, want := range wantTitles {
 		if miraLane.Tasks[i].Title != want {
 			t.Errorf("task[%d] = %q, want %q", i, miraLane.Tasks[i].Title, want)
 		}
 	}
-	if miraLane.Tasks[0].DueLabel != "2 days late" || !miraLane.Tasks[0].Overdue ||
-		miraLane.Tasks[0].Subtasks != 2 || miraLane.Tasks[0].SubtasksDone != 1 || !miraLane.Tasks[0].Urgent() {
-		t.Errorf("late card details: %+v", miraLane.Tasks[0])
+	if miraLane.Tasks[0].DueLabel != "Today" || miraLane.Tasks[0].RepeatLabel != "↻ monthly" {
+		t.Errorf("today card details: %+v", miraLane.Tasks[0])
 	}
-	if miraLane.Tasks[1].DueLabel != "Today" || miraLane.Tasks[1].RepeatLabel != "↻ monthly" {
-		t.Errorf("today card details: %+v", miraLane.Tasks[1])
+	if miraLane.Tasks[1].DueLabel != "Thu" || miraLane.Tasks[1].RepeatLabel != "↻ weekly" {
+		t.Errorf("thursday card details: %+v", miraLane.Tasks[1])
 	}
-	if miraLane.Tasks[2].DueLabel != "Thu" || miraLane.Tasks[2].RepeatLabel != "↻ weekly" {
-		t.Errorf("thursday card details: %+v", miraLane.Tasks[2])
+
+	// Starting the old task puts it in hand, with its details.
+	if err := s.Start(ctx, env.Member, lateID); err != nil {
+		t.Fatal(err)
 	}
-	if miraLane.Tasks[3].DueLabel != "15 Jan 2027" {
-		t.Errorf("next-month label: %q", miraLane.Tasks[3].DueLabel)
+	team, err = s.TeamHome(ctx, lead, now, 1, 5, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range team.Lanes {
+		if l.UserID == env.Member.ID {
+			miraLane = l
+		}
+	}
+	if n := miraLane.Now; n == nil || n.ID != lateID || n.DueLabel != "2 days late" || !n.Overdue ||
+		n.Subtasks != 2 || n.SubtasksDone != 1 || !n.Urgent() || miraLane.Later() != 3 {
+		t.Errorf("late card details: %+v %+v", miraLane.Now, miraLane)
 	}
 
 	// Member sees only their own work in MyHome, and ParentVisible is false for a hidden parent.

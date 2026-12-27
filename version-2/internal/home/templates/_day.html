@@ -5,7 +5,7 @@
   <div class="home-head-main">
     <h1>{{$data.Greeting}}, <em>{{$data.FirstName}}</em></h1>
     <p class="home-sub">
-      <span class="desk-only">{{$data.Date}} · </span>{{with .Data.Day}}{{if eq .Open 0}}Nothing open for you.{{if not $data.Lead}} All caught up.{{end}}{{else if and (eq .Late 0) (eq .Today 0)}}Nothing late, nothing for today.{{else}}{{.Late}} late · {{.Today}} for today{{end}}{{end}}
+      <span class="desk-only">{{$data.Date}} · </span>{{with .Data.Day}}{{if eq .Open 0}}Nothing open for you.{{if not $data.Lead}} All caught up.{{end}}{{else if .Now}}You are on one thing.{{else}}Press Start on what you are working on.{{end}}{{end}}
     </p>
   </div>
   {{if .User.IsLead}}
@@ -27,33 +27,73 @@
     <a href="/hours?day={{.Day}}">Write your diary</a>{{end}}
   </p>{{end}}
 </div>{{end}}
-{{if .Lanes}}
-<div class="lanes">
-  {{range $i, $lane := .Lanes}}
-  <section class="lane" aria-label="{{$lane.Name}}">
-    <header class="lane-head">
-      <h2{{if eq $lane.Name "Late"}} class="late"{{end}}>{{$lane.Name}}</h2>
-      <span class="lane-count muted">{{$lane.Count}}</span>
-    </header>
-    <div class="lane-cards">
-      {{range $lane.Tasks}}{{template "lane-card" (dict "Task" . "Here" $here "ShowProject" true)}}{{end}}
-    </div>
-    {{if eq $i 0}}
-    <details class="day-quick">
-      <summary class="lane-add">+ Add</summary>
-      <form class="day-quick-form" method="post" action="/tasks/quick">
-        <input type="hidden" name="today" value="1">
-        <input type="text" name="text" required maxlength="500" autocomplete="off" placeholder="Add a task for today" aria-label="Add a task for today">
-        <button class="btn btn-sm btn-primary">Add</button>
+{{with .Now}}
+<section class="card now{{if $data.Day.Stuck}} is-stuck{{end}}" aria-labelledby="now-title">
+  <p class="kicker">Now{{if $data.Day.Since}} · since {{$data.Day.Since}}{{end}}</p>
+  <h2 class="now-title" id="now-title"><a href="/tasks/{{.ID}}">{{.Title}}</a></h2>
+  <p class="now-meta muted">
+    <span class="mono">{{.Key}}</span>
+    {{if .DueLabel}}<span class="{{if .Overdue}}late{{end}}">{{.DueLabel}}</span>{{end}}
+    {{if .Expected}}{{template "effort" .}}{{end}}
+    {{if .ProjectName}}<span>{{.ProjectName}}</span>{{end}}
+    {{if .Subtasks}}<span>{{.SubtasksDone}} of {{.Subtasks}} subtasks</span>{{end}}
+  </p>
+  {{if $data.Day.Stuck}}<p class="who-stuck"><span class="pill pill-bad">Stuck</span> {{$data.Day.Stuck}}</p>{{end}}
+  <div class="row now-actions">
+    <form method="post" action="/tasks/{{.ID}}/set" data-quick>
+      <input type="hidden" name="field" value="status">
+      <input type="hidden" name="value" value="done">
+      <input type="hidden" name="next" value="{{$here}}">
+      <button class="btn btn-primary">Done, log hours</button>
+    </form>
+    {{if $data.Day.Stuck}}
+    <form method="post" action="/now/{{.ID}}/stuck" data-quick>
+      <input type="hidden" name="next" value="{{$here}}">
+      <button class="btn">Moving again</button>
+    </form>
+    {{else}}
+    <details class="stuck-pop">
+      <summary class="btn">I’m stuck</summary>
+      <form class="day-quick-form" method="post" action="/now/{{.ID}}/stuck" data-quick>
+        <input type="hidden" name="next" value="{{$here}}">
+        <input type="text" name="reason" required maxlength="500" autocomplete="off" placeholder="What is it waiting on?" aria-label="What is it waiting on?">
+        <button class="btn btn-sm btn-primary">Tell the team</button>
       </form>
     </details>
-    {{else}}
-    <a class="lane-add" href="/tasks/new" data-upadd>+ Add</a>
     {{end}}
-  </section>
-  {{end}}
-</div>
+    {{if $data.Day.Lanes}}<a class="btn btn-ghost" href="#this-week">Switch</a>{{end}}
+  </div>
+</section>
+{{end}}
+
+{{range .Lanes}}
+{{if eq .Name "This week"}}
+<section class="card queue" id="this-week" aria-labelledby="week-title">
+  <div class="row between">
+    <h2 class="queue-title" id="week-title">This week <span class="mono muted">{{.Count}}</span></h2>
+    <a href="/week">{{if $data.Day.Suggested}}Pick your week{{else}}Change{{end}}</a>
+  </div>
+  {{if $data.Day.Suggested}}<p class="hint">Nothing picked yet, so these are suggestions.</p>{{end}}
+  <ul class="list">{{range .Tasks}}{{template "queue-row" (dict "Task" . "Here" $here)}}{{end}}</ul>
+</section>
+{{else}}
+<details class="card queue" id="later"{{if $data.Pager.Prev}} open{{end}}>
+  <summary><h2 class="queue-title">Later <span class="lane-count muted">{{.Count}}</span></h2></summary>
+  <ul class="list">{{range .Tasks}}{{template "queue-row" (dict "Task" . "Here" $here)}}{{end}}</ul>
+</details>
+{{end}}
+{{end}}
 {{template "pager" $data.Pager}}
+
+{{if or .Now .Lanes}}
+<details class="day-quick">
+  <summary class="lane-add">+ Add</summary>
+  <form class="day-quick-form" method="post" action="/tasks/quick">
+    <input type="hidden" name="today" value="1">
+    <input type="text" name="text" required maxlength="500" autocomplete="off" placeholder="Add a task for this week" aria-label="Add a task for this week">
+    <button class="btn btn-sm btn-primary">Add</button>
+  </form>
+</details>
 {{else}}
 <div class="card empty">
   <p class="big">{{if $data.Lead}}Nothing open for <em>you.</em>{{else}}All caught <em>up.</em>{{end}}</p>
@@ -62,7 +102,7 @@
     <summary class="btn btn-primary">+ Add</summary>
     <form class="day-quick-form" method="post" action="/tasks/quick">
       <input type="hidden" name="today" value="1">
-      <input type="text" name="text" required maxlength="500" autocomplete="off" placeholder="Add a task for today" aria-label="Add a task for today">
+      <input type="text" name="text" required maxlength="500" autocomplete="off" placeholder="Add a task for this week" aria-label="Add a task for this week">
       <button class="btn btn-sm btn-primary">Add</button>
     </form>
   </details>
@@ -72,7 +112,7 @@
 <div class="day-foot">
   <section class="card" aria-labelledby="hours-title">
     <div class="row between">
-      <p class="kicker" id="hours-title">This week</p>
+      <p class="kicker" id="hours-title">Hours this week</p>
       {{if .Submission}}<span class="pill {{if eq .Submission "sent_back"}}pill-bad{{else if eq .Submission "submitted"}}pill-warn{{else}}pill-ok{{end}}">{{.SubmissionDays}} {{if eq .SubmissionDays 1}}day{{else}}days{{end}} {{if eq .Submission "sent_back"}}sent back{{else}}{{.Submission}}{{end}}</span>{{end}}
     </div>
     <div class="day-hours">
@@ -103,4 +143,30 @@
   </section>
 </div>
 {{end}}
+{{end}}
+{{define "queue-row"}}
+{{$t := .Task}}
+<li class="list-row queue-row">
+  <form method="post" action="/tasks/{{$t.ID}}/set" data-quick>
+    <input type="hidden" name="field" value="status">
+    <input type="hidden" name="value" value="done">
+    <input type="hidden" name="next" value="{{.Here}}">
+    <button class="tick" aria-label="Mark {{$t.Key}} done" title="Mark done"></button>
+  </form>
+  <div class="grow">
+    <a class="lane-title" href="/tasks/{{$t.ID}}">{{if $t.Urgent}}<span class="dot-urgent" title="Urgent"></span> {{end}}{{$t.Title}}</a>
+    <p class="lane-meta">
+      {{if $t.DueLabel}}<span class="{{if $t.Overdue}}late{{end}}">{{$t.DueLabel}}</span>{{end}}
+      {{if $t.Expected}}{{template "effort" $t}}{{end}}
+      {{if $t.RepeatLabel}}<span class="lane-repeat">{{$t.RepeatLabel}}</span>{{end}}
+      {{if $t.ProjectName}}<span>{{$t.ProjectName}}</span>{{end}}
+      {{if $t.ParentID}}<span class="lane-parent">in {{if $t.ParentVisible}}<a href="/tasks/{{$t.ParentID}}">{{taskkey $t.ParentID}} {{$t.ParentTitle}}</a>{{else}}{{taskkey $t.ParentID}} {{$t.ParentTitle}}{{end}}</span>{{end}}
+      {{if $t.Subtasks}}<span>{{$t.SubtasksDone}} of {{$t.Subtasks}} subtasks</span>{{end}}
+    </p>
+  </div>
+  <form method="post" action="/now/{{$t.ID}}/start" data-quick>
+    <input type="hidden" name="next" value="{{.Here}}">
+    <button class="btn btn-sm" aria-label="Start {{$t.Key}}">Start</button>
+  </form>
+</li>
 {{end}}

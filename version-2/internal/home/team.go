@@ -3,6 +3,7 @@ package home
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,8 +38,9 @@ type sentWeek struct {
 
 type teamLane struct {
 	store.PersonLane
-	IsYou bool
-	Away  *away
+	IsYou      bool
+	Away       *away
+	SinceLabel string
 }
 
 type teamData struct {
@@ -51,9 +53,7 @@ type teamData struct {
 	UnownedLate  int
 	Owners       []core.User // for the "Give to" pickers
 	Lanes        []teamLane
-	LateCount    int
-	MyLate       int
-	MyToday      int
+	Deadlines    []deadline
 }
 
 // NeedsYou is how many things wait for this lead.
@@ -78,30 +78,41 @@ func (d teamData) NeedsSummary() string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// SummaryLine describes the team state in one calm sentence.
+// SummaryLine describes what waits for the lead in one calm sentence.
 func (d teamData) SummaryLine() string {
-	needs := d.NeedsYou()
-	if needs == 0 && d.LateCount == 0 {
-		return "Nothing needs you and nothing is late. All caught up."
-	}
-	var a, b string
-	switch needs {
+	switch needs := d.NeedsYou(); needs {
 	case 0:
-		a = "Nothing needs you."
+		if !slices.ContainsFunc(d.Lanes, func(l teamLane) bool { return l.Open > 0 }) {
+			return "Nothing needs you. All caught up."
+		}
+		return "Nothing needs you."
 	case 1:
-		a = "One thing needs you."
+		return "One thing needs you."
 	default:
-		a = fmt.Sprintf("%d things need you.", needs)
+		return fmt.Sprintf("%d things need you.", needs)
 	}
-	switch d.LateCount {
-	case 0:
-		b = "Nothing is late."
-	case 1:
-		b = "One task is late."
-	default:
-		b = fmt.Sprintf("%d tasks are late.", d.LateCount)
+}
+
+// deadlinesShown is how many dated tasks get a plan on the team view.
+const deadlinesShown = 3
+
+func (h *handler) deadlines(ctx context.Context, u *core.User, now time.Time) ([]deadline, error) {
+	dated, err := h.store.Deadlines(ctx, u, now, deadlinesShown)
+	if err != nil {
+		return nil, err
 	}
-	return a + " " + b
+	out := make([]deadline, len(dated))
+	for i, t := range dated {
+		due, err := core.ParseDay(t.Due)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = deadline{Dated: t, DueLabel: due.Format("Mon 2 Jan"), Days: planDays(t.Steps, due, now)}
+		for _, s := range t.Steps {
+			out[i].Left += s.Minutes
+		}
+	}
+	return out, nil
 }
 
 // teamToday is for leads only; next decides that.
@@ -119,8 +130,12 @@ func (h *handler) teamToday(ctx context.Context, u *core.User, now time.Time, pa
 	d.Unowned = home.Unowned
 	d.UnownedCount = home.UnownedCount
 	d.UnownedLate = home.UnownedLate
-	d.LateCount = home.LateCount
 	more = home.MorePeople
+	if page == 1 {
+		if d.Deadlines, err = h.deadlines(ctx, u, now); err != nil {
+			return d, false, err
+		}
+	}
 
 	if d.UnownedCount > 0 {
 		if d.Owners, err = h.store.ActiveUsers(ctx); err != nil {
@@ -140,14 +155,11 @@ func (h *handler) teamToday(ctx context.Context, u *core.User, now time.Time, pa
 	}
 	d.Lanes = make([]teamLane, len(home.Lanes))
 	for i, l := range home.Lanes {
-		isYou := l.UserID == u.ID
-		if isYou {
-			d.MyLate, d.MyToday = l.Late, l.Today
-		}
 		d.Lanes[i] = teamLane{
 			PersonLane: l,
-			IsYou:      isYou,
+			IsYou:      l.UserID == u.ID,
 			Away:       first[l.UserID],
+			SinceLabel: sinceLabel(l.Since, now),
 		}
 	}
 	return d, more, nil

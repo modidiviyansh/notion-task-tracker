@@ -109,7 +109,7 @@
     <input type="hidden" name="was_blockers" value="{{$d.WasBlockers}}">
     <h3 class="hours-sub">{{if eq $d.Day $d.Today}}Tomorrow{{else}}Next{{end}}</h3>
     {{if $d.Open}}
-    <p class="hint">Tick what you will work on. These are your picks on My day.</p>
+    <p class="hint">Tick what you will work on. These show under This week on My day.</p>
     <ul class="list hours-picks">
       {{range $d.Open}}<li class="list-row">
         <label class="check"><input type="checkbox" name="pick" value="{{.ID}}"{{if .On}} checked{{end}}> <span><span class="key">{{taskkey .ID}}</span> {{.Title}}</span></label>

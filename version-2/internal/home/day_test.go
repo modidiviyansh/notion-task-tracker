@@ -67,17 +67,18 @@ func TestMyDayGroupsEachTaskOnce(t *testing.T) {
 	// A pick left behind on a task Mira cannot see shows nothing.
 	exec(t, env, `INSERT INTO day_plan (user_id, task_id, day) VALUES (?,?,'2026-12-22')`, mira.ID, secret)
 
-	want := "Late: late-mine; Today: today-mine, picked-later, picked-not-mine; Next 7 days: week-first, week-last; " +
-		"Later or no date: later, undated"
+	// Picked, or due from Monday the 21st to the 28th, is this week.
+	want := "This week: late-mine, today-mine, week-first, picked-later, picked-not-mine; " +
+		"Later: week-last, later, undated"
 	if got := groupsOf(t, env, mira); got != want {
 		t.Errorf("groups:\n got %s\nwant %s", got, want)
 	}
 	page := body(t, env.Get(mira, "/"), http.StatusOK)
-	has(t, page, "Good morning, <em>Mira</em>", "Tuesday, 22 December", "1 late · 3 for today", "3 days late",
-		"Today", "/static/home/home.css?v=", "/static/home/home.js?v=", `data-upadd>+ Add`)
+	has(t, page, "Good morning, <em>Mira</em>", "Tuesday, 22 December", "Press Start on what you are working on.", "3 days late",
+		"Today", "/static/home/home.css?v=", "/static/home/home.js?v=", `action="/tasks/quick"`)
 	hasNot(t, page, "omar-private", "given-away", "finished", "All caught", "Manage links", "Who’s doing what", "Needs you")
 	// Mine means assigned or picked, for a lead too.
-	if got := groupsOf(t, env, env.Admin); got != "Late: omar-private" {
+	if got := groupsOf(t, env, env.Admin); got != "This week: omar-private" {
 		t.Errorf("admin: %s", got)
 	}
 }
@@ -98,9 +99,8 @@ func TestMyDayRowsChangeTasks(t *testing.T) {
 		`action="`+path(sub)+`/set" data-quick`,
 		`name="field" value="status"`, `name="value" value="done"`, `name="next" value="/"`,
 		`href="`+path(sub)+`"`,
-		`class="progress"`, `style="width:50%"`, "1 of 2 subtasks",
-		"Today", "↻ monthly", `class="dot-urgent"`,
-		`data-upadd>+ Add`)
+		"1 of 2 subtasks", "Today", "↻ monthly", `class="dot-urgent"`,
+		`action="/now/`+strconv.FormatInt(rep, 10)+`/start" data-quick`)
 	// Extract <main> so layout.html's #upadd dialog pickers do not trigger false positives.
 	mainPart := page[strings.Index(page, "<main"):strings.Index(page, "</main>")]
 	hasNot(t, mainPart, `href="`+path(parent)+`"`, "<select", `type="date"`)
@@ -112,7 +112,8 @@ func TestMyDayPages(t *testing.T) {
 		task(t, env, env.Admin, store.NewTask{Title: "job " + strconv.Itoa(i), Assignees: []int64{env.Member.ID}})
 	}
 	page := body(t, env.Get(env.Member, "/"), http.StatusOK)
-	has(t, page, `>Later or no date</h2>`, `<span class="lane-count muted">52</span>`, "/?page=2")
+	// Nothing is picked or due, so the first three stand in for the week.
+	has(t, page, "these are suggestions", `>Later <span class="lane-count muted">49</span></h2>`, "/?page=2")
 	if got := strings.Count(page, `name="value" value="done"`); got != core.PageSize {
 		t.Errorf("%d rows, want %d", got, core.PageSize)
 	}
@@ -181,19 +182,20 @@ func TestAllCaughtUp(t *testing.T) {
 	has(t, mine, "Nothing open for you.")
 	hasNot(t, mine, "All caught")
 
-	// An undated task keeps its owner's day open, but nothing needs a lead.
+	// An undated task keeps its owner's day open, but nothing needs a lead. An
+	// old date is no alarm.
 	task(t, env, env.Member, store.NewTask{Title: "some day"})
 	hasNot(t, body(t, env.Get(env.Member, "/"), http.StatusOK), "All caught")
-	has(t, body(t, env.Get(env.Admin, "/"), http.StatusOK), "All caught", "Nothing is waiting on you.", "nothing is late.")
+	has(t, body(t, env.Get(env.Admin, "/"), http.StatusOK), "Nothing needs you.", "Nothing is waiting on you.")
 
 	late := task(t, env, env.Member, store.NewTask{Title: "slipped", DueDate: "2026-12-21"})
 	page := body(t, env.Get(env.Admin, "/"), http.StatusOK)
-	has(t, page, "Nothing needs you. One task is late.")
+	has(t, page, "Nothing needs you.")
 	hasNot(t, page, "All caught")
 
 	exec(t, env, `DELETE FROM tasks WHERE id = ?`, late)
 	nobody(t, env, "stray", "")
 	page = body(t, env.Get(env.Admin, "/"), http.StatusOK)
-	has(t, page, "One thing needs you. Nothing is late.")
+	has(t, page, "One thing needs you.")
 	hasNot(t, page, "All caught")
 }

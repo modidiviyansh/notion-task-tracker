@@ -250,20 +250,20 @@ func (f *feature) change(w http.ResponseWriter, r *http.Request, u *core.User, f
 		message = key + " owners updated."
 	case "today":
 		if value != "1" && value != "0" && value != "" {
-			err = store.InputError("Pick a task for today, or take it off.")
+			err = store.InputError("Pick a task for this week, or take it off.")
 			break
 		}
 		var picked bool
 		if picked, err = f.store.Picked(ctx, u, id); err != nil {
 			break
 		}
-		was, message = "0", key+" is off your day."
+		was, message = "0", key+" is out of your week."
 		if picked {
 			was = "1"
 		}
 		on := value == "1"
 		if value = "0"; on {
-			value, message = "1", key+" is on your day."
+			value, message = "1", key+" is in your week."
 		}
 		err = f.store.SetToday(ctx, u, id, on)
 	default:

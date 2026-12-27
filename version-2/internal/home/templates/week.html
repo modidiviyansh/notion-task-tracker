@@ -1,0 +1,38 @@
+{{define "head"}}<link rel="stylesheet" href="{{asset "home/home.css"}}">
+<script src="{{asset "home/home.js"}}" defer></script>{{end}}
+{{define "content"}}
+<header class="home-head">
+  <div class="home-head-main">
+    <h1>Weekly <em>pick</em></h1>
+    <p class="home-sub">Tick what {{if .Data.Lead}}each person{{else}}you{{end}} will work on this week. The rest waits under Later.</p>
+  </div>
+  <div class="home-head-actions"><a class="btn btn-sm" href="/">Back to UpNext</a></div>
+</header>
+
+{{range .Data.People}}
+<details class="card week-person" id="person-{{.ID}}"{{if .Open}} open{{end}}>
+  <summary>
+    {{template "avatar" .Name}}
+    <strong class="grow truncate">{{if .IsYou}}You{{else}}{{.Name}}{{end}}</strong>
+    <span class="mono muted">{{if not .Tasks}}no open tasks{{else}}{{.Picked}} {{if .Suggested}}suggested{{else}}picked{{end}}, {{.Later}} later{{end}}</span>
+  </summary>
+  {{if .Tasks}}
+  <form method="post" action="/week" data-quick>
+    <input type="hidden" name="person" value="{{.ID}}">
+    <ul class="list">
+      {{range .Tasks}}<li class="list-row">
+        <label class="check">
+          {{if .ByDate}}<input type="checkbox" checked disabled>
+          {{else}}<input type="checkbox" name="pick" value="{{.ID}}"{{if .Picked}} checked{{end}}>{{end}}
+          <span><span class="key">{{.Key}}</span> {{.Title}}{{if .ParentID}} <span class="hint">in {{.ParentTitle}}</span>{{end}}
+            {{if .DueLabel}} <span class="hint{{if .Overdue}} late{{end}}">{{.DueLabel}}</span>{{end}}</span>
+        </label>
+        {{if not .ByDate}}<input type="hidden" name="shown" value="{{.ID}}">{{end}}
+      </li>{{end}}
+    </ul>
+    <div class="row end"><button class="btn btn-primary">Save week</button></div>
+  </form>
+  {{end}}
+</details>
+{{end}}
+{{end}}

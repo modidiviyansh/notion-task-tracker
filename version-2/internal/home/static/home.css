@@ -475,3 +475,56 @@ body.has-panel .lanes {
     border-color: var(--line);
   }
 }
+
+/* The plan for a dated task */
+.plan-title { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.plan-title a, .now-title a, .plan-days a { color: inherit; text-decoration: none; }
+.plan-title a:hover, .now-title a:hover, .plan-days a:hover { color: var(--link); }
+.plan-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; margin: 12px 0 0; padding: 0; list-style: none; }
+.plan-days li { min-width: 0; padding: 10px; border-radius: 10px; background: var(--lane); font-size: 12.5px; overflow-wrap: anywhere; }
+.plan-days p { margin: 0 0 4px; }
+
+/* Who is on what: one row a person */
+.who { display: grid; gap: 8px; margin-bottom: 16px; }
+.who-head, .lane.who-row { display: grid; grid-template-columns: minmax(130px, 180px) minmax(0, 1fr) minmax(0, 1.3fr) 90px; gap: 12px; }
+.who-head { padding: 0 12px; font: 500 11px var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.lane.who-row { align-items: start; }
+.who-cell { min-width: 0; font-size: 13px; }
+.who-cell > p { margin: 0; }
+.who-cell > p + .lane-cards, .who-cell > .lane-cards + p { margin-top: 6px; }
+.who-label { display: none; font: 500 10.5px var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.who-stuck { margin: 6px 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.who-later { display: inline-block; margin-bottom: 6px; font-weight: 700; }
+.lane-cards.is-suggested .lane-card { border-style: dashed; }
+
+/* My day: the task in hand, then the queue */
+.now { border: 2px solid var(--primary); }
+.now.is-stuck { border-color: var(--bad); }
+.now-title { margin: 4px 0; font-size: 21px; overflow-wrap: anywhere; }
+.now-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0 0 12px; font-size: 12.5px; }
+.now-actions { align-items: flex-start; }
+.now-actions form { margin: 0; }
+.stuck-pop summary { list-style: none; }
+.stuck-pop summary::-webkit-details-marker { display: none; }
+.stuck-pop[open] { flex-basis: 100%; order: 1; }
+.queue-title { display: inline; margin: 0; font-size: 15px; }
+.queue summary { cursor: pointer; }
+.queue > .list, .queue > .hint + .list { margin-top: 8px; }
+.queue-row { flex-wrap: nowrap; align-items: flex-start; }
+.queue-row > .grow { flex-basis: 0; }
+.queue-row .lane-title { display: block; }
+.queue-row .dot-urgent { display: inline-block; vertical-align: middle; }
+.queue-row .lane-meta { margin: 0; padding-left: 0; }
+.day-quick { margin-bottom: 14px; }
+
+/* Weekly pick */
+.week-person summary { display: flex; align-items: center; gap: 10px; min-width: 0; cursor: pointer; }
+.week-person[open] summary { margin-bottom: 8px; }
+.week-person .check { align-items: flex-start; min-width: 0; overflow-wrap: anywhere; }
+.week-person .check input { margin-top: 3px; flex: none; }
+
+@media (max-width: 860px) {
+  .who-head { display: none; }
+  .lane.who-row { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 0 8px; border-bottom: 1px solid var(--line); }
+  .who-label { display: block; margin-bottom: 4px !important; }
+}

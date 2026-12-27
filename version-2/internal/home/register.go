@@ -35,6 +35,10 @@ func Register(app *core.App) {
 	h := &handler{app: app, store: store.New(app), views: app.Views(files, "templates/*.html")}
 
 	app.Page("GET /{$}", h.next)
+	app.Page("GET "+weekURL, h.weekPage)
+	app.Page("POST "+weekURL, h.saveWeek)
+	app.Page("POST /now/{id}/start", h.start)
+	app.Page("POST /now/{id}/stuck", h.stuck)
 
 	app.Page("GET /notices", h.notices)
 	app.AdminPage("POST /notices", h.addNotice)

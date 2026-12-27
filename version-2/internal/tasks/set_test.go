@@ -72,7 +72,7 @@ func TestSetFromAListAndUndo(t *testing.T) {
 		{"due", "", "todo|3||Mira Member|no", "UP-1 has no due date now."},
 		{"assignee", id64(e.Other.ID), "todo|3|2026-03-12|Omar Other|no", "UP-1 is now for Omar Other."},
 		{"assignee", "", "todo|3|2026-03-12||no", "UP-1 has no owner now."},
-		{"today", "1", "todo|3|2026-03-12|Mira Member|yes", "UP-1 is on your day."},
+		{"today", "1", "todo|3|2026-03-12|Mira Member|yes", "UP-1 is in your week."},
 	} {
 		res := e.post(e.Member, path, set(c.field, c.value), 303)
 		if got := res.Header().Get("Location"); got != "/tasks?tab=all&q=a+b" {

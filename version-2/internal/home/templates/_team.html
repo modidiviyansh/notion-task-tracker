@@ -8,11 +8,11 @@
   <div class="home-head-main">
     <h1><span class="desk-only">Who’s doing what <em>today</em></span><span class="phone-only">{{$data.Greeting}}, <em>{{$data.FirstName}}</em></span></h1>
     <p class="home-sub">
-      <span class="desk-only">{{$data.Date}} · {{.SummaryLine}}</span>
-      <span class="phone-only">{{.MyLate}} late · {{.MyToday}} due today</span>
+      <span class="desk-only">{{$data.Date}} · </span>{{.SummaryLine}}
     </p>
   </div>
   <div class="home-head-actions">
+    <a class="btn btn-sm" href="/week">Weekly pick</a>
     <nav class="seg" aria-label="View">
       <a href="/" aria-current="page">Team</a>
       <a href="/?view=mine">My day</a>
@@ -105,26 +105,54 @@
   <input type="hidden" name="next" value="{{$here}}">
 </form>
 
-<div class="lanes">
+{{range .Deadlines}}
+<section class="card plan" aria-label="Plan for {{.Title}}">
+  <div class="row between">
+    <h2 class="plan-title"><a href="/tasks/{{.ID}}">{{.Title}}</a></h2>
+    <span class="mono muted">due {{.DueLabel}} · {{.Done}} of {{.All}} steps done{{if .Left}} · {{duration .Left}} left{{end}}</span>
+  </div>
+  <ol class="plan-days">
+    {{range .Days}}<li>
+      <p class="plan-day"><strong>{{.Label}}</strong>{{if .Minutes}} <span class="mono muted">{{duration .Minutes}}</span>{{end}}</p>
+      {{if .Fixes}}<p class="muted">Fixes</p>{{end}}
+      {{range .Steps}}<p><a href="/tasks/{{.ID}}">{{.Title}}</a>{{if .Started}} <span class="pill st-doing">doing</span>{{end}}</p>{{end}}
+    </li>{{end}}
+  </ol>
+</section>
+{{end}}
+
+<div class="who">
+  <div class="who-head" aria-hidden="true"><span>Who</span><span>Now</span><span>This week</span><span>Later</span></div>
   {{range .Lanes}}
-  <section class="lane" data-person-id="{{.UserID}}" aria-label="{{.Name}}">
+  <section class="lane who-row" data-person-id="{{.UserID}}" aria-label="{{.Name}}">
     <header class="lane-head">
       {{template "avatar" .Name}}
       <div class="lane-head-text">
         <h2><a href="/tasks?person={{.UserID}}">{{if .IsYou}}You{{else}}{{.Name}}{{end}}</a></h2>
         <div class="lane-sub">
-          {{if and .Away .Away.Today}}<span class="lane-away">Away today</span>{{if .Open}} · {{.Open}} open{{end}}{{if .Late}} · <span class="late">{{.Late}} late</span>{{end}}
-          {{else}}{{if .Open}}{{.Open}} open{{else}}No open tasks{{end}}{{if .Late}} · <span class="late">{{.Late}} late</span>{{end}}{{if .Away}} · Away {{date .Away.Start}}{{end}}{{end}}
+          {{if and .Away .Away.Today}}<span class="lane-away">Away today</span>{{else if .Away}}Away {{date .Away.Start}}{{else if not .Open}}No open tasks{{end}}
         </div>
       </div>
     </header>
-    {{if .Tasks}}
-    <div class="lane-cards">
-      {{range .Tasks}}{{template "lane-card" (dict "Task" . "Here" $here "ShowProject" false)}}{{end}}
+    <div class="who-cell">
+      <p class="who-label">Now</p>
+      {{if .Now}}
+      {{template "lane-card" (dict "Task" .Now "Here" $here "ShowProject" false)}}
+      {{if .Stuck}}<p class="who-stuck"><span class="pill pill-bad">Stuck</span> {{.Stuck}}</p>{{else if .SinceLabel}}<p class="hint">since {{.SinceLabel}}</p>{{end}}
+      {{else}}<p class="muted">Not started</p>{{end}}
     </div>
-    {{end}}
-    {{if .More}}<a class="lane-more" href="/tasks?person={{.UserID}}">{{.More}} more</a>{{end}}
-    <a class="lane-add" href="/tasks/new?assignee={{.UserID}}" data-upadd data-assignee="{{.UserID}}">+ Add for {{if .IsYou}}You{{else}}{{.Name}}{{end}}</a>
+    <div class="who-cell">
+      <p class="who-label">This week{{if .Suggested}} <span class="muted">suggested</span>{{end}}</p>
+      {{if .Tasks}}<div class="lane-cards{{if .Suggested}} is-suggested{{end}}">
+        {{range .Tasks}}{{template "lane-card" (dict "Task" . "Here" $here "ShowProject" false)}}{{end}}
+      </div>{{else}}<p class="muted">Nothing else</p>{{end}}
+      {{if .Suggested}}<p class="hint">Suggested, <a href="/week?person={{.UserID}}">not picked</a></p>{{end}}
+    </div>
+    <div class="who-cell who-last">
+      <p class="who-label">Later</p>
+      {{if .Later}}<a class="who-later" href="/tasks?person={{.UserID}}">{{.Later}} more</a>{{end}}
+      <a class="lane-add" href="/tasks/new?assignee={{.UserID}}" data-upadd data-assignee="{{.UserID}}" aria-label="Add for {{if .IsYou}}You{{else}}{{.Name}}{{end}}">+ Add</a>
+    </div>
   </section>
   {{end}}
 </div>

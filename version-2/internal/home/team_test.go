@@ -124,19 +124,23 @@ func TestPeopleAndUnassigned(t *testing.T) {
 	for _, w := range d.Lanes {
 		rows[w.Name] = w
 	}
+	// The one marked as being done is in hand; the rest of the week is by date
+	// and priority, and everything else waits.
 	m := rows["Mira Member"]
-	if m.Open != 7 || m.Late != 1 || m.Today != 1 || len(m.Tasks) != laneCap || m.More() != 2 ||
+	if m.Open != 7 || m.Now == nil || m.Now.Title != "doing-task" || m.Later() != 3 ||
 		m.Away == nil || !m.Away.Today {
 		t.Errorf("mira: %+v %+v", m, m.Away)
 	}
-	// Ordered late -> today -> by due date -> no date.
-	wantOrder := []string{"overdue", "today", "this-week-task", "doing-task", "later-task"}
+	wantOrder := []string{"overdue", "today", "this-week-task"}
+	if len(m.Tasks) != len(wantOrder) {
+		t.Fatalf("mira week: %+v", m.Tasks)
+	}
 	for i, want := range wantOrder {
 		if m.Tasks[i].Title != want {
 			t.Errorf("mira task[%d] = %q, want %q", i, m.Tasks[i].Title, want)
 		}
 	}
-	if o := rows["Omar Other"]; o.Open != 1 || o.Late != 0 || o.Away == nil || o.Away.Today {
+	if o := rows["Omar Other"]; o.Open != 1 || o.Away == nil || o.Away.Today {
 		t.Errorf("omar: %+v", o)
 	}
 	if a := rows["Asha Admin"]; a.Open != 0 || a.Away != nil {
@@ -151,10 +155,10 @@ func TestPeopleAndUnassigned(t *testing.T) {
 	page := body(t, env.Get(env.Admin, "/"), http.StatusOK)
 	has(t, page,
 		`data-person-id="`+adminID+`"`, `data-person-id="`+id+`"`,
-		`href="/tasks?person=`+id+`"`, `>2 more</a>`,
-		`href="/tasks/new?assignee=`+adminID+`" data-upadd data-assignee="`+adminID+`">+ Add for You</a>`,
-		`href="/tasks/new?assignee=`+id+`" data-upadd data-assignee="`+id+`">+ Add for Mira Member</a>`,
-		"Away today", "Away 28 Dec", "1 day late", "Today", "↻ monthly", "Fri", "↻ weekly")
+		`href="/tasks?person=`+id+`"`, `>3 more</a>`,
+		`data-upadd data-assignee="`+adminID+`" aria-label="Add for You">+ Add</a>`,
+		`data-upadd data-assignee="`+id+`" aria-label="Add for Mira Member">+ Add</a>`,
+		"Away today", "Away 28 Dec", "1 day late", "Today", "↻ monthly", "Fri", "↻ weekly", "Not started")
 	mainPart := page[strings.Index(page, "<main"):strings.Index(page, "</main>")]
 	hasNot(t, mainPart, "Gita Gone", "<select")
 }
@@ -176,13 +180,10 @@ func TestUnownedAndLate(t *testing.T) {
 	if d.UnownedCount != deskUnowned+2 || len(d.Unowned) != deskUnowned {
 		t.Errorf("unowned: %d of %d", len(d.Unowned), d.UnownedCount)
 	}
-	if d.LateCount != 5 {
-		t.Errorf("lateCount: %d, want 5", d.LateCount)
-	}
 	page := body(t, env.Get(env.Admin, "/"), http.StatusOK)
-	has(t, page, "7 things need you. 5 tasks are late.",
+	has(t, page, "7 things need you.",
 		"7 without an owner", "Drag onto a person", "2 more",
-		"51 days late", `class="late"`,
+		"Suggested", `class="late"`,
 		`data-task-id="`+strconv.FormatInt(both, 10)+`"`,
 		`data-assignees="`+strconv.FormatInt(env.Member.ID, 10)+`,`+strconv.FormatInt(env.Other.ID, 10)+`"`,
 		`id="lane-handoff-form"`, `name="field" value="assignees"`,

@@ -64,13 +64,21 @@ type PersonLane struct {
 	UserID int64
 	Name   string
 	Open   int
-	Late   int
-	Today  int
-	Tasks  []LaneTask
+
+	Now          *LaneTask  // what they are on, or nil
+	Since, Stuck string     // as on Focus
+	Tasks        []LaneTask // the rest of their week
+	Suggested    bool       // Tasks stand in for a week nobody has picked
 }
 
-// More is how many open tasks remain beyond the lane cap.
-func (p PersonLane) More() int { return max(0, p.Open-len(p.Tasks)) }
+// Later is how many open tasks are neither the current one nor in Tasks.
+func (p PersonLane) Later() int {
+	n := p.Open - len(p.Tasks)
+	if p.Now != nil {
+		n--
+	}
+	return max(0, n)
+}
 
 // TeamHomeData holds the visible tasks for UpNext's team lanes.
 type TeamHomeData struct {
@@ -79,10 +87,9 @@ type TeamHomeData struct {
 	UnownedCount int
 	UnownedLate  int
 	Unowned      []LaneTask
-	LateCount    int
 }
 
-// TimeLane is one bucket on My day (Late, Today, Next 7 days, Later or no date).
+// TimeLane is one bucket on My day: This week, or Later.
 type TimeLane struct {
 	Name  string
 	Count int // across every page, not just this one
@@ -91,12 +98,15 @@ type TimeLane struct {
 
 // MyHomeData holds the visible open tasks for My day.
 type MyHomeData struct {
-	Lanes             []TimeLane
-	Open, Late, Today int
-	More              bool
+	Now          *LaneTask // the task they are on, listed in no lane
+	Since, Stuck string    // as on Focus
+	Suggested    bool      // This week stands in for one nobody has picked
+	Lanes        []TimeLane
+	Open         int // over every page
+	More         bool
 }
 
-var myLaneNames = [...]string{"Late", "Today", "Next 7 days", "Later or no date"}
+var myLaneNames = [...]string{"This week", "Later"}
 
 func formatHomeDue(due, today string, now time.Time) (label string, overdue bool, daysLate int) {
 	if due == "" {
@@ -142,14 +152,9 @@ func (s *Store) TeamHome(ctx context.Context, u *core.User, now time.Time, page,
 	today := core.Day(now)
 	vis, visArgs := Visible(u, "t")
 
-	// Active people, viewer first, with their open/late/today counts.
-	args := []any{today, today}
-	args = append(args, visArgs...)
-	args = append(args, u.ID, core.PageSize+1, (page-1)*core.PageSize)
-	err := s.each(ctx, `SELECT p.id, p.name,
-			count(t.id),
-			count(t.id) FILTER (WHERE t.due_date < ?),
-			count(t.id) FILTER (WHERE t.due_date = ?)
+	// Active people, viewer first, with how much each has open.
+	args := append(slices.Clone(visArgs), u.ID, core.PageSize+1, (page-1)*core.PageSize)
+	err := s.each(ctx, `SELECT p.id, p.name, count(t.id)
 		FROM users p
 		LEFT JOIN task_assignees a ON a.user_id = p.id
 		LEFT JOIN tasks t ON t.id = a.task_id AND `+isOpen+` AND `+vis+`
@@ -158,7 +163,7 @@ func (s *Store) TeamHome(ctx context.Context, u *core.User, now time.Time, page,
 		ORDER BY (p.id = ?) DESC, p.name COLLATE NOCASE, p.id
 		LIMIT ? OFFSET ?`, args, func(r *sql.Rows) error {
 		var l PersonLane
-		if err := r.Scan(&l.UserID, &l.Name, &l.Open, &l.Late, &l.Today); err != nil {
+		if err := r.Scan(&l.UserID, &l.Name, &l.Open); err != nil {
 			return err
 		}
 		out.Lanes = append(out.Lanes, l)
@@ -171,15 +176,14 @@ func (s *Store) TeamHome(ctx context.Context, u *core.User, now time.Time, page,
 		out.Lanes, out.MorePeople = out.Lanes[:core.PageSize], true
 	}
 
-	// Unowned counts and total late count across all visible open tasks.
-	sumArgs := append([]any{today, today}, visArgs...)
+	// Unowned counts across all visible open tasks.
+	sumArgs := append([]any{today}, visArgs...)
 	if err := s.app.RDB.QueryRowContext(ctx, `SELECT
 			count(*) FILTER (WHERE `+hasNoOwner+`),
-			count(*) FILTER (WHERE `+hasNoOwner+` AND t.due_date < ?),
-			count(*) FILTER (WHERE t.due_date < ?)
+			count(*) FILTER (WHERE `+hasNoOwner+` AND t.due_date < ?)
 		FROM tasks t
 		WHERE `+vis+` AND `+isOpen, sumArgs...).
-		Scan(&out.UnownedCount, &out.UnownedLate, &out.LateCount); err != nil {
+		Scan(&out.UnownedCount, &out.UnownedLate); err != nil {
 		return out, err
 	}
 
@@ -192,35 +196,52 @@ func (s *Store) TeamHome(ctx context.Context, u *core.User, now time.Time, page,
 		}
 	}
 
-	laneOrder := map[int64][]int64{}
+	type pick struct {
+		id   int64
+		week bool
+	}
+	laneOrder := map[int64][]pick{}
+	var focus map[int64]Focus
 	if len(out.Lanes) > 0 {
 		userIDs := make([]int64, len(out.Lanes))
 		for i, l := range out.Lanes {
 			userIDs[i] = l.UserID
 		}
+		if focus, err = s.NowOn(ctx, u, userIDs); err != nil {
+			return out, err
+		}
+		for _, f := range focus {
+			addID(f.TaskID)
+		}
 		inUsers, uArgs := marks(userIDs)
-		tArgs := append([]any{today, today}, uArgs...)
+		from, to := weekSpan(now)
+		tArgs := append([]any{from, to}, uArgs...)
 		tArgs = append(tArgs, visArgs...)
-		tArgs = append(tArgs, laneCap)
-		err = s.each(ctx, `SELECT user_id, id FROM (
-				SELECT a.user_id, t.id, row_number() OVER (
-					PARTITION BY a.user_id
-					ORDER BY
-						CASE WHEN t.due_date < ? THEN 0 WHEN t.due_date = ? THEN 1 WHEN t.due_date IS NOT NULL THEN 2 ELSE 3 END,
-						t.due_date ASC,
-						t.priority = 0, t.priority ASC,
-						t.id ASC
+		// One more than shown, as the current task is taken out.
+		tArgs = append(tArgs, laneCap+1)
+		// The week first, by due date; then the rest, by priority.
+		err = s.each(ctx, `SELECT user_id, id, week FROM (
+				SELECT user_id, id, week, row_number() OVER (
+					PARTITION BY user_id
+					ORDER BY week DESC, CASE WHEN week THEN COALESCE(week_date, '9999') END,
+						priority = 0, priority, due_date IS NULL, due_date, id
 				) AS n
-				FROM task_assignees a
-				JOIN tasks t ON t.id = a.task_id
-				WHERE a.user_id IN (`+inUsers+`) AND `+isOpen+` AND `+vis+`
+				FROM (
+					SELECT a.user_id, t.id, t.priority, t.due_date, `+weekDate+` AS week_date,
+						(d.task_id IS NOT NULL OR COALESCE(`+weekDate+` BETWEEN ? AND ?, 0)) AS week
+					FROM task_assignees a
+					JOIN tasks t ON t.id = a.task_id
+					LEFT JOIN day_plan d ON d.task_id = t.id AND d.user_id = a.user_id
+					WHERE a.user_id IN (`+inUsers+`) AND `+isOpen+` AND `+vis+`
+				)
 			) WHERE n <= ? ORDER BY user_id, n`, tArgs, func(r *sql.Rows) error {
-			var uid, tid int64
-			if err := r.Scan(&uid, &tid); err != nil {
+			var uid int64
+			var p pick
+			if err := r.Scan(&uid, &p.id, &p.week); err != nil {
 				return err
 			}
-			laneOrder[uid] = append(laneOrder[uid], tid)
-			addID(tid)
+			laneOrder[uid] = append(laneOrder[uid], p)
+			addID(p.id)
 			return nil
 		})
 		if err != nil {
@@ -248,11 +269,26 @@ func (s *Store) TeamHome(ctx context.Context, u *core.User, now time.Time, page,
 		return out, err
 	}
 	for i := range out.Lanes {
-		for _, tid := range laneOrder[out.Lanes[i].UserID] {
-			if t, ok := byID[tid]; ok {
-				out.Lanes[i].Tasks = append(out.Lanes[i].Tasks, t)
+		l := &out.Lanes[i]
+		f := focus[l.UserID]
+		if t, ok := byID[f.TaskID]; ok {
+			l.Now, l.Since, l.Stuck = &t, f.Since, f.Stuck
+		}
+		picks := laneOrder[l.UserID]
+		l.Suggested = len(picks) > 0 && !slices.ContainsFunc(picks, func(p pick) bool {
+			return p.week && p.id != f.TaskID
+		})
+		most := laneCap
+		if l.Suggested {
+			most = suggested
+		}
+		for _, p := range picks {
+			t, ok := byID[p.id]
+			if ok && p.id != f.TaskID && p.week != l.Suggested && len(l.Tasks) < most {
+				l.Tasks = append(l.Tasks, t)
 			}
 		}
+		l.Suggested = l.Suggested && len(l.Tasks) > 0
 	}
 	for _, tid := range unownedIDs {
 		if t, ok := byID[tid]; ok {
@@ -271,12 +307,18 @@ func (s *Store) MyHome(ctx context.Context, u *core.User, now time.Time, page in
 	}
 	page = min(max(page, 1), 100000)
 	today := core.Day(now)
-	soon := core.Day(now.AddDate(0, 0, 7))
+	from, to := weekSpan(now)
 	vis, visArgs := Visible(u, "t")
 
-	args := []any{today, today, soon, u.ID, u.ID, u.ID}
+	focus, err := s.NowOn(ctx, u, []int64{u.ID})
+	if err != nil {
+		return out, err
+	}
+	f := focus[u.ID]
+
+	args := []any{from, to, u.ID, u.ID, u.ID}
 	args = append(args, visArgs...)
-	args = append(args, core.PageSize+1, (page-1)*core.PageSize)
+	args = append(args, f.TaskID, core.PageSize+1, (page-1)*core.PageSize)
 
 	type rowItem struct {
 		grp     int
@@ -286,29 +328,24 @@ func (s *Store) MyHome(ctx context.Context, u *core.User, now time.Time, page in
 	}
 	var items []rowItem
 	var ids []int64
-	rows, err := s.app.RDB.QueryContext(ctx, `SELECT m.grp, m.id, m.picked,
-			count(*) OVER (PARTITION BY m.grp),
-			count(*) OVER (),
-			count(*) FILTER (WHERE m.grp = 0) OVER (),
-			count(*) FILTER (WHERE m.grp = 1) OVER ()
-		FROM (
-			SELECT t.id, t.due_date, t.priority,
+	rows, err := s.app.RDB.QueryContext(ctx, `WITH m AS (
+			SELECT t.id, t.due_date, t.priority, `+weekDate+` AS week_date,
 				d.task_id IS NOT NULL AS picked,
-				CASE
-					WHEN t.due_date < ? THEN 0
-					WHEN t.due_date = ? OR d.task_id IS NOT NULL THEN 1
-					WHEN t.due_date <= ? THEN 2
-					ELSE 3
-				END AS grp
+				CASE WHEN d.task_id IS NOT NULL OR `+weekDate+` BETWEEN ? AND ? THEN 0 ELSE 1 END AS grp
 			FROM tasks t
 			LEFT JOIN day_plan d ON d.task_id = t.id AND d.user_id = ?
 			WHERE t.id IN (
 				SELECT task_id FROM task_assignees WHERE user_id = ?
 				UNION
 				SELECT task_id FROM day_plan WHERE user_id = ?
-			) AND `+isOpen+` AND `+vis+`
-		) m
-		ORDER BY m.grp, m.due_date IS NULL, m.due_date, m.priority = 0, m.priority, m.id
+			) AND `+isOpen+` AND `+vis+` AND t.id <> ?
+		)
+		SELECT m.grp, m.id, m.picked,
+			count(*) OVER (PARTITION BY m.grp),
+			count(*) OVER ()
+		FROM m
+		ORDER BY m.grp, CASE WHEN m.grp = 0 THEN COALESCE(m.week_date, '9999') END,
+			m.priority = 0, m.priority, m.due_date IS NULL, m.due_date, m.id
 		LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return out, err
@@ -320,7 +357,7 @@ func (s *Store) MyHome(ctx context.Context, u *core.User, now time.Time, page in
 			break
 		}
 		var it rowItem
-		if err := rows.Scan(&it.grp, &it.id, &it.picked, &it.inGroup, &out.Open, &out.Late, &out.Today); err != nil {
+		if err := rows.Scan(&it.grp, &it.id, &it.picked, &it.inGroup, &out.Open); err != nil {
 			return out, err
 		}
 		items = append(items, it)
@@ -331,9 +368,30 @@ func (s *Store) MyHome(ctx context.Context, u *core.User, now time.Time, page in
 	}
 	rows.Close()
 
+	// Nobody has picked and nothing falls due: the top few stand in.
+	if page == 1 && len(items) > 0 && items[0].grp == 1 {
+		out.Suggested = true
+		n := min(suggested, len(items))
+		rest := items[0].inGroup - n
+		for i := range items {
+			if i < n {
+				items[i].grp, items[i].inGroup = 0, n
+			} else {
+				items[i].inGroup = rest
+			}
+		}
+	}
+
+	if f.TaskID != 0 {
+		ids = append(ids, f.TaskID)
+	}
 	byID, err := s.loadLaneTasks(ctx, u, ids, today, now)
 	if err != nil {
 		return out, err
+	}
+	if t, ok := byID[f.TaskID]; ok {
+		out.Now, out.Since, out.Stuck = &t, f.Since, f.Stuck
+		out.Open++
 	}
 	for _, it := range items {
 		t, ok := byID[it.id]

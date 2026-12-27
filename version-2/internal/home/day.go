@@ -16,8 +16,11 @@ type weekDay struct {
 }
 
 type dayData struct {
-	Lanes             []store.TimeLane
-	Open, Late, Today int // over every page
+	Now          *store.LaneTask // what they are on
+	Since, Stuck string
+	Suggested    bool // This week stands in for one nobody has picked
+	Lanes        []store.TimeLane
+	Open         int // over every page
 
 	Due []diaryDue // diary days still to submit
 
@@ -33,10 +36,10 @@ func (h *handler) myDay(ctx context.Context, u *core.User, now time.Time, page i
 	if err != nil {
 		return d, false, err
 	}
+	d.Now, d.Since, d.Stuck = home.Now, sinceLabel(home.Since, now), home.Stuck
+	d.Suggested = home.Suggested
 	d.Lanes = home.Lanes
 	d.Open = home.Open
-	d.Late = home.Late
-	d.Today = home.Today
 	more = home.More
 	if d.Due, err = h.diaryDue(ctx, u, now); err != nil {
 		return d, false, err

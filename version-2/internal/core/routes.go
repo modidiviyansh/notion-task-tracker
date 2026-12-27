@@ -82,6 +82,7 @@ func (a *App) registerCore() {
 
 	a.serveRoot("manifest.webmanifest", "application/manifest+json")
 	a.serveRoot("sw.js", "text/javascript; charset=utf-8")
+	a.serveRoot("speculation.json", "application/speculationrules+json")
 
 	a.Public("GET /healthz", a.healthz)
 	a.Public("GET /login", a.loginForm)

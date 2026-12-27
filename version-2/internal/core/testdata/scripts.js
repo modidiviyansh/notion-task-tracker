@@ -19,7 +19,7 @@ function target() {
 
 // app.js
 const document = Object.assign(target(), {
-  documentElement: { classList: { add() {} } },
+  documentElement: { classList: { add() {}, remove() {} } },
   getElementById: () => null,
 });
 const fetched = [];
@@ -56,6 +56,20 @@ assert(submit(form, 20000), "much later, the same text may be sent again");
 assert(submit(form, 20100, { name: "decision", value: "reject" }), "another button is another send");
 window.emit("pageshow");
 assert(submit(form, 20200, { name: "decision", value: "reject" }), "a page restored from history works");
+// A click answers at once: the bar shows and a tick fills before the server does.
+const root = new Set();
+document.documentElement.classList = { add: (c) => root.add(c), remove: (c) => root.delete(c) };
+const classes = new Set(["tick"]), pressed = { "aria-pressed": "false" };
+submit({ method: "post", data: [["value", "done"]] }, 40000, {
+  classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+  getAttribute: (n) => pressed[n] ?? null,
+  setAttribute: (n, v) => { pressed[n] = v; },
+});
+assert(root.has("is-loading") && classes.has("is-busy"), "a send must show at once");
+assert.strictEqual(pressed["aria-pressed"], "true", "a tick fills in before the answer");
+window.emit("pageshow");
+assert(!root.has("is-loading"), "coming back to a page clears the bar");
+
 // A data-quick form is sent by fetch instead, button and all.
 const quick = {
   method: "post", data: [["field", "status"]],
@@ -157,7 +171,7 @@ async function answered({ status = 200, flash = false, buttons = 1 }) {
     querySelector: (s) => (s.includes(".flash") && flash ? {} : null),
   };
   const document = Object.assign(target(), {
-    documentElement: { classList: { add() {} } },
+    documentElement: { classList: { add() {}, remove() {} } },
     getElementById: (id) => (id === "main" ? { contains: () => true, querySelectorAll: () => [], replaceWith() {} } : null),
     activeElement: was,
     adoptNode: (node) => node,
@@ -175,7 +189,7 @@ async function answered({ status = 200, flash = false, buttons = 1 }) {
   load("app.js", {
     document, window, DOMParser, navigator: {}, URLSearchParams, CustomEvent: function () {},
     location: { href: "", reload() {}, assign() { seen.left = true; } },
-    fetch: async (url, opts) => { seen.accept = opts.headers.Accept; return { status, text: async () => "" }; },
+    fetch: async (url, opts) => { seen.accept = opts.headers.Accept; seen.quick = opts.headers["Updesk-Quick"]; return { status, text: async () => "" }; },
     FormData: function () { return [["text", "Order flowers"]]; },
     setTimeout, clearTimeout,
   });
@@ -190,6 +204,7 @@ async function answered({ status = 200, flash = false, buttons = 1 }) {
 async function swaps() {
   let seen = await answered({});
   assert.strictEqual(seen.accept, "text/html", "the server must know a person typed this");
+  assert.strictEqual(seen.quick, "1", "the page must come back in the same answer");
   assert.strictEqual(seen.scroll, 500, "the page stays where it was");
   assert.strictEqual(seen.focus, "0", "a button keeps focus when its value flips");
   seen = await answered({ buttons: 2 });
@@ -245,7 +260,7 @@ async function preserveTypingOnSwap() {
     querySelector: () => null,
   };
   const document = Object.assign(target(), {
-    documentElement: { classList: { add() {} } },
+    documentElement: { classList: { add() {}, remove() {} } },
     getElementById: (id) => (id === "main" ? main : null),
     activeElement: null,
     adoptNode: (node) => node,
@@ -296,7 +311,7 @@ async function upaddDialog() {
     "upadd-another": another, "upadd-status": status,
   };
   const document = Object.assign(target(), {
-    documentElement: { classList: { add() {} } },
+    documentElement: { classList: { add() {}, remove() {} } },
     getElementById: (id) => els[id] || null,
     querySelector: (s) => (s === "#main > .flash.flash-ok" ? okFlash : null),
     createElement: (tag) => ({ tag, value: "", textContent: "" }),
@@ -365,7 +380,7 @@ async function preserveHoursSheetOnSwap() {
     querySelector: () => null,
   };
   const document = Object.assign(target(), {
-    documentElement: { classList: { add() {} } },
+    documentElement: { classList: { add() {}, remove() {} } },
     getElementById: (id) => (id === "main" ? main : null),
     activeElement: null,
     adoptNode: (node) => node,

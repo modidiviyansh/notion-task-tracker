@@ -423,7 +423,7 @@
     fetch(form.getAttribute("action") || "/hours", {
       method: "POST",
       body: body,
-      headers: { Accept: "text/html" },
+      headers: { Accept: "text/html", "Updesk-Quick": "1" },
     })
       .then(function (res) {
         return res.text().then(function (html) { return { res: res, html: html }; });

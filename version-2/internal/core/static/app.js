@@ -305,15 +305,62 @@
     });
   }
 
+  // The server is far from the people who use it, so a click has to answer
+  // at once: the button or tick changes and a bar runs along the top while the
+  // page is on its way.
+  var waits = 0, giveUp;
+  function loading(on) {
+    var root = document.documentElement;
+    if (!root || !root.classList) return;
+    waits = on ? waits + 1 : Math.max(0, waits - 1);
+    if (waits) root.classList.add("is-loading");
+    else root.classList.remove("is-loading");
+    clearTimeout(giveUp);
+    // A download never brings a new page.
+    if (waits && typeof setTimeout === "function") giveUp = setTimeout(still, 8000);
+  }
+  function still() {
+    waits = 0;
+    var root = document.documentElement;
+    if (root && root.classList) root.classList.remove("is-loading");
+    if (document.querySelectorAll) {
+      (document.querySelectorAll(".is-busy") || []).forEach(function (el) { el.classList.remove("is-busy"); });
+    }
+  }
+  // A tick fills in before the answer comes; the page that comes back is what is true.
+  function working(button) {
+    if (!button || !button.classList) return;
+    button.classList.add("is-busy");
+    if (button.classList.contains("tick")) {
+      button.setAttribute("aria-pressed", button.getAttribute("aria-pressed") === "true" ? "false" : "true");
+    }
+  }
+  var download = /export|download|\.csv/i;
+
+  // A link that other scripts left alone is about to load a page.
+  window.addEventListener("click", function (e) {
+    if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var link = e.target && e.target.closest && e.target.closest("a[href]");
+    if (!link || link.target || link.hasAttribute("download")) return;
+    var to = new URL(link.href, location.href);
+    if (to.origin !== location.origin || download.test(to.pathname)) return;
+    if (to.hash && to.pathname === location.pathname && to.search === location.search) return;
+    loading(true);
+  });
+
   // A double click or a second Enter must not send the same thing twice.
   var sent = new WeakMap();
-  window.addEventListener("pageshow", function () { sent = new WeakMap(); });
+  window.addEventListener("pageshow", function () { sent = new WeakMap(); still(); });
 
   document.addEventListener("submit", function (e) {
     var form = e.target;
     var ask = (e.submitter && e.submitter.getAttribute("data-confirm")) || form.getAttribute("data-confirm");
     if (ask && !window.confirm(ask)) e.preventDefault();
-    if (e.defaultPrevented || form.method !== "post") return;
+    if (e.defaultPrevented || form.method === "dialog") return;
+    if (form.method !== "post") {
+      if (!download.test(form.getAttribute("action") || "")) loading(true);
+      return;
+    }
     var button = e.submitter || {};
     var what = button.name + "=" + button.value + "&" + new URLSearchParams(new FormData(form));
     var last = sent.get(form);
@@ -322,6 +369,8 @@
       return;
     }
     sent.set(form, { what: what, at: e.timeStamp });
+    working(e.submitter);
+    loading(true);
     if (form.getAttribute("data-quick") !== null && window.fetch && window.DOMParser) {
       e.preventDefault();
       quick(form, e.submitter);
@@ -340,10 +389,15 @@
     if (button && button.name) body.append(button.name, button.value);
     queue = queue.then(function () {
       // Accept says a person typed this, so a signed-out answer keeps it.
-      return fetch(to, { method: "POST", body: body, headers: { Accept: "text/html" } })
+      // Updesk-Quick asks for the page a redirect leads to in the same answer.
+      return fetch(to, { method: "POST", body: body, headers: { Accept: "text/html", "Updesk-Quick": "1" } })
         .then(function (res) {
           if (res.status === 401) return resend(to, body);
-          return res.text().then(function (html) { swap(res, html, form, fk); });
+          return res.text().then(function (html) {
+            loading(false);
+            if (button && button.classList) button.classList.remove("is-busy");
+            swap(res, html, form, fk);
+          });
         })
         .catch(function () { location.reload(); }); // show what really happened
     });
@@ -478,7 +532,7 @@
     var fresh = page.getElementById("main");
     if (!fresh || !page.body.classList.contains("app")) {
       // Signed out, or a page without the menu: go there properly.
-      location.assign(res.redirected ? res.url : location.href);
+      location.assign((res.headers && res.headers.get("Updesk-Location")) || (res.redirected ? res.url : location.href));
       return;
     }
     closeOpenDialogs();

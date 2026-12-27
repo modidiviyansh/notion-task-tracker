@@ -48,7 +48,7 @@ func (a *App) Handler() http.Handler {
 	for _, p := range []string{"/mcp", "/oauth/token", "/oauth/register", "/hooks/"} {
 		cop.AddInsecureBypassPattern(p)
 	}
-	return a.logRequests(a.recoverPanics(a.secureHeaders(limitBody(cop.Handler(a.Mux)))))
+	return a.logRequests(a.recoverPanics(a.secureHeaders(limitBody(cop.Handler(follow(a.Mux))))))
 }
 
 func (a *App) secureHeaders(next http.Handler) http.Handler {
@@ -63,6 +63,19 @@ func (a *App) secureHeaders(next http.Handler) http.Handler {
 		h.Set("Cache-Control", "no-store") // static files override this
 		if https {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		// Chrome loads a menu's page as the pointer reaches it (speculation.json).
+		// A change drops what was loaded early, so it is never shown stale.
+		h.Set("Speculation-Rules", `"/speculation.json"`)
+		if r.Method == http.MethodPost {
+			h.Set("Clear-Site-Data", `"prefetchCache"`)
+		}
+		// A page loaded early would use up the message meant for the next one.
+		if strings.HasPrefix(r.Header.Get("Sec-Purpose"), "prefetch") {
+			if _, err := r.Cookie(a.FlashCookieName()); err == nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

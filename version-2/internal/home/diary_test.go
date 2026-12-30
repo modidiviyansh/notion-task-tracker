@@ -117,11 +117,12 @@ func TestDiaryReminderStates(t *testing.T) {
 	hasNot(t, page(), "is not submitted")
 }
 
-func TestDiaryReminderIsOnMyDayOnly(t *testing.T) {
+func TestDiaryReminderIsOnBothViews(t *testing.T) {
 	env := setup(t)
 	joinedOn(t, env, env.Admin, "2026-12-01T04:00:00Z")
 	has(t, body(t, env.Get(env.Admin, "/?view=mine"), http.StatusOK), "is not submitted")
-	hasNot(t, body(t, env.Get(env.Admin, "/"), http.StatusOK), "is not submitted", "diary-due")
+	// A lead lands on the team view, so it is said there too.
+	has(t, body(t, env.Get(env.Admin, "/"), http.StatusOK), "is not submitted", "diary-due")
 }
 
 func TestNeedsYouGroupsSubmittedDaysByWeek(t *testing.T) {

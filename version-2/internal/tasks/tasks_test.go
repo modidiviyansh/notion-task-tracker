@@ -477,3 +477,19 @@ func TestListsPage(t *testing.T) {
 	has(t, e.page(e.Member, "/tasks?tab=mine&page=2", 200), ">Job 50<")
 	has(t, e.page(e.Member, "/board", 200), "50+", "status=todo")
 }
+
+func TestLogTimeLinksToTheHoursFAQ(t *testing.T) {
+	e := setup(t)
+	id := e.add(e.Admin, store.NewTask{Title: "Edit the video"})
+	path := "/tasks/" + strconv.FormatInt(id, 10)
+	for _, at := range []string{path, path + "?panel=1"} {
+		if strings.Contains(e.page(e.Admin, at, http.StatusOK), "How hours work") {
+			t.Errorf("%s: a link with no page to open", at)
+		}
+	}
+	e.exec(`INSERT INTO docs (title, body, created_by, updated_by, created_at, updated_at)
+		VALUES ('FAQ: Logging hours', '', 1, 1, '', '')`)
+	for _, at := range []string{path, path + "?panel=1"} {
+		has(t, e.page(e.Admin, at, http.StatusOK), `href="/docs/1">How hours work</a>`)
+	}
+}

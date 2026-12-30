@@ -96,6 +96,7 @@ type dayData struct {
 
 	SentBack      []string
 	Waiting       int
+	Help          int64 // the UpDocs page on logging hours, or 0
 	Error, Notice string
 	Unsaved       bool   // the form holds something that is not saved
 	Focus         string // the row just added
@@ -191,6 +192,9 @@ func (h *handler) loadDay(ctx context.Context, u *core.User, dayStr string, pick
 		}
 	}
 	d.Groups = groupDayRows(tasks)
+	if d.Help, err = store.HoursHelp(ctx, h.app.RDB); err != nil {
+		return d, err
+	}
 	d.SentBack, d.Waiting, err = h.meta(ctx, u, dayStr)
 	return d, err
 }

@@ -73,6 +73,8 @@
   </div>
 </header>
 
+{{template "diary-dues" $data.Day.Due}}
+
 {{if .UnownedCount}}
 <section class="unowned-tray" id="unowned-tray" aria-label="Tasks without an owner">
   <strong class="tray-heading">{{.UnownedCount}} without an owner</strong>

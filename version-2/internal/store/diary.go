@@ -175,3 +175,18 @@ func StillProven(ctx context.Context, tx *sql.Tx, task int64) error {
 	}
 	return err
 }
+
+// HoursFAQ is the title of the UpDocs page that the hours screens link to.
+const HoursFAQ = "FAQ: Logging hours"
+
+// HoursHelp is the page that explains logging hours, or 0 if nobody has written
+// it. The first one wins, so a later page of the same name cannot take over.
+func HoursHelp(ctx context.Context, q Querier) (int64, error) {
+	var id int64
+	err := q.QueryRowContext(ctx, `SELECT id FROM docs WHERE title = ? AND archived = 0 ORDER BY id LIMIT 1`,
+		HoursFAQ).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}

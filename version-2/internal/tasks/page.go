@@ -85,6 +85,7 @@ type taskData struct {
 
 	Hours     []hourEntry
 	MoreHours bool
+	HoursHelp int64 // the UpDocs page on logging hours, or 0
 
 	Links []store.Link
 	Docs  []docRef
@@ -191,6 +192,10 @@ func (f *feature) renderTask(w http.ResponseWriter, r *http.Request, u *core.Use
 		return
 	}
 	if d.Hours, d.MoreHours, err = f.hours(ctx, u, task.ID); err != nil {
+		f.fail(w, r, u, err)
+		return
+	}
+	if d.HoursHelp, err = store.HoursHelp(ctx, f.app.RDB); err != nil {
 		f.fail(w, r, u, err)
 		return
 	}

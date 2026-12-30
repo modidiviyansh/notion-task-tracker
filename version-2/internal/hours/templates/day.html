@@ -3,8 +3,11 @@
 {{define "content"}}
 {{$d := .Data}}
 <header class="page-head">
-  <div><p class="kicker">UpHours</p><h1>My <em>day.</em></h1></div>
-  {{if .User.IsLead}}<div class="row"><a class="btn" href="/hours/approvals">Approvals{{if .User.IsAdmin}} and export{{end}}{{if $d.Waiting}} <span class="pill pill-warn">{{$d.Waiting}}</span>{{end}}</a></div>{{end}}
+  <div><p class="kicker">UpHours</p><h1>My <em>hours.</em></h1></div>
+  {{if or $d.Help .User.IsLead}}<div class="row">
+    {{with $d.Help}}<a class="btn" href="/docs/{{.}}">How this works</a>{{end}}
+    {{if .User.IsLead}}<a class="btn" href="/hours/approvals">Approvals{{if .User.IsAdmin}} and export{{end}}{{if $d.Waiting}} <span class="pill pill-warn">{{$d.Waiting}}</span>{{end}}</a>{{end}}
+  </div>{{end}}
 </header>
 
 {{template "hourstabs" dict "At" "day" "Day" $d.Day "Week" $d.Week "Lead" .User.IsLead}}
@@ -121,8 +124,9 @@
 
   <div class="row end hours-save-bar">
     <button class="btn" name="do" value="save">Save</button>
-    <button class="btn btn-primary" name="do" value="submit">Submit day</button>
+    <button class="btn btn-primary" name="do" value="submit">Submit and lock day</button>
   </div>
+  <p class="hint hours-lock-hint">No approval needed to lock it. Your lead approves the week later.</p>
 </form>
 {{else}}
   {{if eq $d.State.Status "submitted"}}

@@ -26,7 +26,7 @@ UpTime's day screen becomes the diary. It is the only place a day is submitted.
 - *Blockers* is one optional box.
 - *Tomorrow* is a tap on your open tasks. It fills the same picks as My day.
 
-**Two buttons.** Save keeps a draft. **Submit day** locks it.
+**Two buttons.** Save keeps a draft. **Submit and lock day** locks it, with no approval needed first. A "How this works" link, here and beside Log time on a task, opens the UpDocs page titled "FAQ: Logging hours" when there is one.
 
 ## Locking and approval
 
@@ -71,7 +71,7 @@ The check lives in the store, where every status change already passes.
 
 ## Reminder
 
-A line on My day when the last working day is not submitted, and from 5 pm when today is not. Weekends and approved leave are skipped, and so are days before the person joined.
+A line on UpNext (My day, and the team view a lead lands on) when the last working day is not submitted, and from 5 pm when today is not. Weekends and approved leave are skipped, and so are days before the person joined.
 
 ## What a lead learns
 
@@ -98,7 +98,7 @@ The old `timesheets` table stays, unused: no hours were ever logged, so there is
 
 ## Build order
 
-1. The diary screen: entry kinds, required line, standup block, Submit day, daily approval.
+1. The diary screen: entry kinds, required line, standup block, Submit and lock day, daily approval.
 2. No hours, no Done, with the finish screen and every guard above.
 3. Team tab, reminder, Uplytics additions.
 

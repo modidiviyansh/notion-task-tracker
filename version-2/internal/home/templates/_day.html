@@ -19,14 +19,7 @@
 </header>
 
 {{with .Data.Day}}
-{{with .Due}}<div class="diary-dues">
-  {{range .}}<p class="diary-due{{if .SentBack}} is-sent-back{{end}}">
-    {{if .SentBack}}<span>{{.Label}} was sent back{{if .More}}, and {{.More}} more {{if eq .More 1}}day{{else}}days{{end}}{{end}}{{if .Note}}: {{.Note}}{{end}}</span>
-    <a href="/hours?day={{.Day}}">Fix and submit</a>
-    {{else}}<span>{{if .Today}}Today is not submitted yet.{{else}}{{.Label}} is not submitted.{{end}}</span>
-    <a href="/hours?day={{.Day}}">Write your diary</a>{{end}}
-  </p>{{end}}
-</div>{{end}}
+{{template "diary-dues" .Due}}
 {{with .Now}}
 <section class="card now{{if $data.Day.Stuck}} is-stuck{{end}}" aria-labelledby="now-title">
   <p class="kicker">Now{{if $data.Day.Since}} · since {{$data.Day.Since}}{{end}}</p>
@@ -170,3 +163,12 @@
   </form>
 </li>
 {{end}}
+
+{{define "diary-dues"}}{{with .}}<div class="diary-dues">
+  {{range .}}<p class="diary-due{{if .SentBack}} is-sent-back{{end}}">
+    {{if .SentBack}}<span>{{.Label}} was sent back{{if .More}}, and {{.More}} more {{if eq .More 1}}day{{else}}days{{end}}{{end}}{{if .Note}}: {{.Note}}{{end}}</span>
+    <a href="/hours?day={{.Day}}">Fix and submit</a>
+    {{else}}<span>{{if .Today}}Today is not submitted yet.{{else}}{{.Label}} is not submitted.{{end}}</span>
+    <a href="/hours?day={{.Day}}">Write your diary</a>{{end}}
+  </p>{{end}}
+</div>{{end}}{{end}}

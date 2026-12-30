@@ -44,7 +44,8 @@ a.hours-task-title:hover { color: var(--link); }
 .hours-picks .check { align-items: flex-start; overflow-wrap: anywhere; }
 .hours-picked { display: block; overflow-wrap: anywhere; }
 .hours-text { white-space: pre-line; overflow-wrap: anywhere; }
-.hours-save-bar { margin-bottom: 14px; }
+.hours-save-bar { margin-bottom: 6px; }
+.hours-lock-hint { margin-bottom: 14px; text-align: right; }
 
 @media (max-width: 600px) {
   .week-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }

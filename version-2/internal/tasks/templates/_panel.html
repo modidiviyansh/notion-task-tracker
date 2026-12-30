@@ -195,6 +195,7 @@
       <label class="field wide">What did you do? <input type="text" name="note" required maxlength="500" autocomplete="off"></label>
       <button class="btn btn-sm">Log time</button>
     </form>
+    {{with .HoursHelp}}<p class="hint"><a href="/docs/{{.}}">How hours work</a></p>{{end}}
     {{if .Hours}}<ul class="list">
       {{range .Hours}}<li class="list-row">
         <span class="mono">{{date .Day}}</span>

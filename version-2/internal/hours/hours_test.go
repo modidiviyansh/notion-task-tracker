@@ -468,7 +468,7 @@ func TestDayLockStates(t *testing.T) {
 			t.Fatalf("%s: the day changed from %q to %q", when, before, got)
 		}
 		body := e.page(e.Member, "/hours")
-		if strings.Contains(body, `action="/hours/day`) || strings.Contains(body, "Submit day") || !strings.Contains(body, "locked") {
+		if strings.Contains(body, `action="/hours/day`) || strings.Contains(body, "Submit and lock day") || !strings.Contains(body, "locked") {
 			t.Errorf("%s: the day is not shown as locked", when)
 		}
 	}
@@ -760,4 +760,35 @@ func TestTeamTab(t *testing.T) {
 	if !strings.Contains(e.page(e.Admin, "/hours"), "/hours/team") || strings.Contains(e.page(e.Member, "/hours"), "/hours/team") {
 		t.Error("the Team tab is for leads")
 	}
+}
+
+func TestHoursScreenWordsAndHelp(t *testing.T) {
+	e := setup(t)
+	page := e.page(e.Member, "/hours")
+	for _, want := range []string{"My <em>hours.</em>", "Submit and lock day", "No approval needed to lock it."} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page does not contain %q", want)
+		}
+	}
+	doc := func(title string, archived int) {
+		e.exec(`INSERT INTO docs (title, body, archived, created_by, updated_by, created_at, updated_at)
+			VALUES (?, '', ?, ?, ?, '', '')`, title, archived, e.Admin.ID, e.Admin.ID)
+	}
+	linked := func(want string) {
+		t.Helper()
+		page := e.page(e.Member, "/hours")
+		if want == "" && strings.Contains(page, "How this works") {
+			t.Error("a link with no page to open")
+		}
+		if want != "" && !strings.Contains(page, `href="`+want+`">How this works</a>`) {
+			t.Errorf("no link to %s", want)
+		}
+	}
+	doc("Another page", 0)
+	doc(store.HoursFAQ, 1) // archived
+	linked("")
+	doc(store.HoursFAQ, 0)
+	linked("/docs/3")
+	doc(store.HoursFAQ, 0) // a later one does not take over
+	linked("/docs/3")
 }

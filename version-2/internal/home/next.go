@@ -105,6 +105,11 @@ func (h *handler) nextData(ctx context.Context, u *core.User, team bool, page in
 	}
 	if team {
 		d.Desk, more, err = h.teamToday(ctx, u, now, page)
+		if err != nil {
+			return d, false, err
+		}
+		// A lead lands here, so what they have not submitted is said here too.
+		d.Day.Due, err = h.diaryDue(ctx, u, now)
 	} else {
 		d.Day, more, err = h.myDay(ctx, u, now, page)
 	}

@@ -58,6 +58,7 @@ a.hours-task-title:hover { color: var(--link); }
 .meeting-people { display: flex; flex-wrap: wrap; gap: 8px 16px; padding-top: 4px; }
 .meeting textarea { width: 100%; min-height: 0; }
 .meeting-length { display: flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.meeting-length .hours-input { flex: 0 0 128px; width: 128px; } /* room for the hint */
 .hours-input[readonly] { opacity: .7; }
 
 @media (max-width: 600px) {

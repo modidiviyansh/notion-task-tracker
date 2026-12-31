@@ -61,7 +61,8 @@ func (a *App) unreadInbox(ctx context.Context, userID int64) int {
 		return 0
 	}
 	var n int
-	if err := a.RDB.QueryRowContext(ctx, `SELECT count(*) FROM inbox WHERE user_id = ? AND read_at IS NULL`, userID).Scan(&n); err != nil {
+	if err := a.RDB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM inbox WHERE user_id = ? AND read_at IS NULL)
+		+ (SELECT count(*) `+pendingMeetings+`)`, userID, userID, a.inviteFrom()).Scan(&n); err != nil {
 		return 0
 	}
 	return n

@@ -31,6 +31,8 @@ func (h *handler) saveDay(w http.ResponseWriter, r *http.Request, u *core.User) 
 		h.done(w, r, u, dayURL(dayStr), "", store.InputError("That day has not happened yet."))
 	case f.Get("remove") != "":
 		h.remove(w, r, u, dayStr, f)
+	case f.Get("join") != "" || f.Get("skip") != "":
+		h.answer(w, r, u, dayStr, f)
 	case f.Get("add") != "":
 		h.addRow(w, r, u, dayStr, f)
 	default:
@@ -142,14 +144,11 @@ func (h *handler) remove(w http.ResponseWriter, r *http.Request, u *core.User, d
 			return err
 		}
 		if kind == 'o' {
-			res, err := tx.ExecContext(ctx, `DELETE FROM other_time WHERE id = ? AND user_id = ? AND day = ?`, n, u.ID, dayStr)
-			if err != nil {
-				return err
+			found, err := dropRow(ctx, tx, u, n, dayStr)
+			if err == nil && !found {
+				return errNotFound
 			}
-			if gone, err := res.RowsAffected(); err != nil || gone == 0 {
-				return errors.Join(err, errNotFound)
-			}
-			return nil
+			return err
 		}
 		var task int64
 		err := tx.QueryRowContext(ctx, `DELETE FROM time_entries WHERE id = ? AND user_id = ? AND day = ? RETURNING task_id`,
@@ -219,12 +218,14 @@ type diaryWrite struct {
 	f       url.Values
 	stamp   string
 	removed []int64 // tasks that lost an entry
+	merged  bool    // someone else had written minutes meanwhile
 }
 
 // save writes the whole form in one transaction, and with submit locks the day.
 func (h *handler) save(w http.ResponseWriter, r *http.Request, u *core.User, dayStr string, f url.Values, submit bool) {
 	ctx := r.Context()
 	var total int
+	var merged bool
 	err := h.app.Tx(ctx, func(tx *sql.Tx) error {
 		if err := store.OpenDay(ctx, tx, u.ID, dayStr); err != nil {
 			return err
@@ -275,8 +276,17 @@ func (h *handler) save(w http.ResponseWriter, r *http.Request, u *core.User, day
 		if err := s.picks(h.app.Today()); err != nil {
 			return err
 		}
+		merged = s.merged
 		if !submit {
 			return nil
+		}
+		// A meeting u was tagged in is added or passed over before the day locks.
+		waiting, err := h.app.MeetingWaiting(ctx, tx, u.ID, dayStr)
+		if err != nil {
+			return err
+		}
+		if waiting {
+			return store.InputError("You were added to a meeting on this day. Add it to your hours or leave it out, then submit.")
 		}
 		if rows == 0 {
 			return store.InputError("Log something before you submit the day.")
@@ -293,6 +303,9 @@ func (h *handler) save(w http.ResponseWriter, r *http.Request, u *core.User, day
 	}
 	if submit {
 		msg = "Submitted " + core.FormatMinutes(total) + ". The day is locked while it waits for approval."
+	}
+	if merged {
+		msg += " " + mergedNotice
 	}
 	h.done(w, r, u, dayURL(dayStr), msg, nil)
 }
@@ -398,7 +411,7 @@ func (s *diaryWrite) project(kind, key string, keep int64) (any, error) {
 
 // other edits or clears a saved standup, meeting or other row.
 func (s *diaryWrite) other(key string, n int64) error {
-	if !touched(s.f, key) {
+	if !touched(s.f, key) && !meetingTouched(s.f, key) {
 		return nil
 	}
 	var kind, note string
@@ -418,7 +431,7 @@ func (s *diaryWrite) other(key string, n int64) error {
 	}
 	hours := strings.TrimSpace(s.f.Get("hours_" + key))
 	if hours == "" {
-		_, err := s.tx.ExecContext(s.ctx, `DELETE FROM other_time WHERE id = ? AND user_id = ?`, n, s.u.ID)
+		_, err := dropRow(s.ctx, s.tx, s.u, n, s.day)
 		return err
 	}
 	minutes, note, err = line(hours, s.f.Get("note_"+key))
@@ -429,9 +442,17 @@ func (s *diaryWrite) other(key string, n int64) error {
 	if err != nil {
 		return named(kindLabel(kind), err)
 	}
-	_, err = s.tx.ExecContext(s.ctx, `UPDATE other_time SET minutes = ?, note = ?, project_id = ? WHERE id = ? AND user_id = ?`,
-		minutes, note, chosen, n, s.u.ID)
-	return err
+	// On someone else's meeting the hours are its length, whatever was sent.
+	if length, err := s.length(n); err != nil {
+		return err
+	} else if length > 0 {
+		minutes = length
+	}
+	if _, err = s.tx.ExecContext(s.ctx, `UPDATE other_time SET minutes = ?, note = ?, project_id = ? WHERE id = ? AND user_id = ?`,
+		minutes, note, chosen, n, s.u.ID); err != nil {
+		return err
+	}
+	return s.meeting(n, key, kind, minutes, note, chosen)
 }
 
 // newTask writes the first entry of the day on a task. A row left blank is
@@ -476,6 +497,9 @@ func (s *diaryWrite) newOther(key string) error {
 		return errNotFound
 	}
 	if hours == "" && note == "" {
+		if cleanBlock(s.f.Get("act_"+key)+s.f.Get("learn_"+key)) != "" || len(tagged(s.f, "with_"+key)) > 0 {
+			return store.InputError("Say how long the " + strings.ToLower(kindLabel(kind)) + " was and what it was about, so its hours can be logged.")
+		}
 		return nil
 	}
 	minutes, note, err := line(hours, note)
@@ -486,9 +510,16 @@ func (s *diaryWrite) newOther(key string) error {
 	if err != nil {
 		return named(kindLabel(kind), err)
 	}
-	_, err = s.tx.ExecContext(s.ctx, `INSERT INTO other_time (user_id, day, kind, project_id, minutes, note, created_at)
+	res, err := s.tx.ExecContext(s.ctx, `INSERT INTO other_time (user_id, day, kind, project_id, minutes, note, created_at)
 		VALUES (?,?,?,?,?,?,?)`, s.u.ID, s.day, kind, project, minutes, note, s.stamp)
-	return err
+	if err != nil {
+		return err
+	}
+	row, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	return s.meeting(row, key, kind, minutes, note, project)
 }
 
 // blockers saves the box, if it was changed.

@@ -40,6 +40,7 @@ func Register(app *core.App) {
 	app.Page("GET /hours/day", h.day) // a reload after a form came back
 	app.Page("POST /hours/day", h.saveDay)
 	app.Page("POST /hours/reopen", h.reopen)
+	app.Page("POST /hours/meetings/{id}", h.minutesForm)
 
 	app.LeadPage("GET /hours/team", h.team)
 	app.LeadPage("GET /hours/approvals", h.queue)

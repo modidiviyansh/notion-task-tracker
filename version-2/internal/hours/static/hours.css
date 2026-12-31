@@ -47,6 +47,19 @@ a.hours-task-title:hover { color: var(--link); }
 .hours-save-bar { margin-bottom: 6px; }
 .hours-lock-hint { margin-bottom: 14px; text-align: right; }
 
+.invite { display: grid; gap: 8px; padding: 12px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+.invite p { margin: 0; overflow-wrap: anywhere; }
+.day-chip-invite { font-size: 11px; font-weight: 600; }
+.hours-row .meeting { flex-basis: 100%; display: grid; gap: 8px; }
+.hours-row .meeting p { margin: 0; }
+.meeting-head { font-weight: 600; }
+.meeting-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 12px; }
+.meeting-with { border: 0; margin: 0; padding: 0; min-width: 0; }
+.meeting-people { display: flex; flex-wrap: wrap; gap: 8px 16px; padding-top: 4px; }
+.meeting textarea { width: 100%; min-height: 0; }
+.meeting-length { display: flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.hours-input[readonly] { opacity: .7; }
+
 @media (max-width: 600px) {
   .week-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .hours-row.is-sub { padding-left: 12px; margin-left: 2px; }

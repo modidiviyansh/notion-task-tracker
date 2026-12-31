@@ -39,6 +39,7 @@
       <span class="day-chip-date">{{date .Day}}</span>
       <span class="day-chip-time">{{if .Minutes}}{{duration .Minutes}}{{else}}0{{end}}</span>
       {{if ne .Status "draft"}}<span class="day-chip-state">{{dayLabel .Status}}</span>{{end}}
+      {{if .Invite}}<span class="day-chip-invite">Add meeting</span>{{end}}
     </a>
     {{else}}
     <span class="day-chip is-future">
@@ -62,6 +63,13 @@
       <h2 class="card-title">{{if eq $d.Day $d.Today}}Today's hours{{else}}{{weekday $d.Day}} {{date $d.Day}}{{end}}</h2>
       <span class="mono muted">{{duration $d.DayTotal}} saved</span>
     </div>
+    {{range $d.Invites}}<div class="invite">
+      {{template "invitetext" .}}
+      <div class="row">
+        <button class="btn btn-sm btn-primary" name="join" value="{{.ID}}">Add to my hours</button>
+        <button class="btn btn-sm btn-ghost" name="skip" value="{{.ID}}">Leave out</button>
+      </div>
+    </div>{{end}}
     {{if or $d.Groups $d.Others}}
     <ul class="list hours-list">
       {{range $d.Groups}}
@@ -143,6 +151,24 @@
   <p class="muted">That day has not happened yet.</p>
   {{end}}
 
+  {{range $d.Invites}}<div class="invite">
+    {{template "invitetext" .}}
+    <p class="hint">This day is locked. {{if eq $d.State.Status "submitted"}}Reopen it to add this.{{else}}Ask a lead to send it back to add this.{{end}}</p>
+    <form method="post" action="/hours/day?day={{$d.Day}}">
+      <input type="hidden" name="day" value="{{$d.Day}}">
+      <button class="btn btn-sm btn-ghost" name="skip" value="{{.ID}}">Leave out</button>
+    </form>
+  </div>{{end}}
+
+  {{range $d.Others}}{{if .MeetingID}}<section class="card">
+    <h2 class="card-title">{{kindLabel .Kind}}: {{.Note}}</h2>
+    <p class="muted">{{duration .Length}} long{{with .By}}. Logged by {{.}}{{end}}</p>
+    <form class="stack meeting" method="post" action="/hours/meetings/{{.MeetingID}}">
+      {{template "mom" dict "Row" . "S" ""}}
+      <div class="row end"><button class="btn btn-sm">Save minutes</button></div>
+    </form>
+  </section>{{end}}{{end}}
+
   <section class="card">
     <div class="row between hours-head">
       <h2 class="card-title">{{weekday $d.Day}} {{date $d.Day}}</h2>
@@ -196,7 +222,10 @@
     {{else if ne $r.Kind "task"}}
     <input type="hidden" name="kind_{{$r.Key}}" value="{{$r.Kind}}">
     {{end}}
-    <input class="hours-input" type="text" name="hours_{{$r.Key}}" value="{{$r.Hours}}" maxlength="10" inputmode="decimal" placeholder="Hours" autocomplete="off" aria-label="Hours for {{if eq $r.Kind "task"}}{{taskkey $r.TaskID}} {{$r.Title}}{{else}}{{kindLabel $r.Kind}}{{end}}">
+    {{$meet := or (eq $r.Kind "meeting") (eq $r.Kind "standup")}}
+    {{if $meet}}<label class="meeting-length">How long{{end}}
+    <input class="hours-input" type="text" name="hours_{{$r.Key}}" value="{{$r.Hours}}" maxlength="10" inputmode="decimal" placeholder="{{if $meet}}1h or 30m{{else}}Hours{{end}}" autocomplete="off" aria-label="{{if $meet}}How long was the {{kindLabel $r.Kind}}{{else}}Hours for {{if eq $r.Kind "task"}}{{taskkey $r.TaskID}} {{$r.Title}}{{else}}{{kindLabel $r.Kind}}{{end}}{{end}}"{{if $r.By}} readonly title="Set by {{$r.By}}, who logged it"{{end}}>
+    {{if $meet}}</label>{{end}}
     <input class="note-input" type="text" name="note_{{$r.Key}}" value="{{$r.Note}}" maxlength="500" placeholder="What did you do?" autocomplete="off" aria-label="What did you do? {{if eq $r.Kind "task"}}{{taskkey $r.TaskID}}{{else}}{{kindLabel $r.Kind}}{{end}}"{{if eq $r.Key $d.Focus}} autofocus{{end}}>
     {{if or (eq $r.Kind "meeting") (eq $r.Kind "other")}}
       {{if $r.Saved}}<input type="hidden" name="was_project_{{$r.Key}}" value="{{$r.WasProject}}">{{end}}
@@ -207,6 +236,13 @@
     {{end}}
     {{if or $r.Saved $r.Added}}<button class="btn btn-sm btn-ghost" name="remove" value="{{$r.Key}}"{{if $r.Saved}} data-confirm="Remove this entry?"{{end}}>Remove</button>{{end}}
   </div>
+  {{if or (eq $r.Kind "meeting") (eq $r.Kind "standup")}}
+  <div class="meeting">
+    {{with $r.By}}<p class="muted">Logged by {{.}}, who sets how long it was.</p>{{end}}
+    <p class="meeting-head">Minutes (MoM), shared with all participants</p>
+    {{template "mom" dict "Row" $r "S" (print "_" $r.Key)}}
+  </div>
+  {{end}}
   {{else}}
   <div class="hours-inputs">
     <span class="muted grow">{{$r.Note}}</span>
@@ -215,4 +251,34 @@
   </div>
   {{end}}
 </li>
+{{end}}
+
+{{define "mom"}}
+{{$r := .Row}}{{$s := .S}}
+<textarea name="was_act{{$s}}" hidden>{{"\n"}}{{$r.WasActionables}}</textarea>
+<textarea name="was_learn{{$s}}" hidden>{{"\n"}}{{$r.WasLearnings}}</textarea>
+<div class="meeting-parts">
+  <label class="field">Actionables
+    <textarea name="act{{$s}}" rows="3" maxlength="4000" placeholder="Who does what, by when">{{"\n"}}{{$r.Actionables}}</textarea>
+  </label>
+  <label class="field">Key learnings
+    <textarea name="learn{{$s}}" rows="3" maxlength="4000" placeholder="What we found out or decided">{{"\n"}}{{$r.Learnings}}</textarea>
+  </label>
+</div>
+{{if $r.Team}}
+<fieldset class="meeting-with">
+  <legend>Participants</legend>
+  <input type="hidden" name="people{{$s}}" value="1">
+  {{range $r.WasWith}}<input type="hidden" name="was_with{{$s}}" value="{{.}}">{{end}}
+  <div class="meeting-people">
+    {{range $r.Team}}<label class="check"><input type="checkbox" name="with{{$s}}" value="{{.ID}}"{{if .On}} checked{{end}}> <span>{{.Name}}{{if .Added}} <span class="muted">(added)</span>{{end}}</span></label>{{end}}
+  </div>
+</fieldset>
+{{end}}
+{{end}}
+
+{{define "invitetext"}}
+<p>You were in <strong>{{.By}}</strong>'s {{if eq .Kind "standup"}}standup{{else}}meeting{{end}}: {{.Title}} <span class="mono">{{duration .Minutes}}</span></p>
+{{with .Actionables}}<p class="hours-text muted">Actionables: {{.}}</p>{{end}}
+{{with .Learnings}}<p class="hours-text muted">Key learnings: {{.}}</p>{{end}}
 {{end}}

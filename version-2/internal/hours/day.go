@@ -46,6 +46,26 @@ type dayRow struct {
 	ParentID      int64
 	ParentTitle   string
 	ParentVisible bool
+
+	// Standups and meetings only.
+	MeetingID int64
+	Length    int      // the meeting's, in minutes
+	By        string   // who logged it, if not u
+	Team      []person // who can be a participant, ticked if they are
+	WasWith   []int64
+	// The minutes of the meeting, and what they were when the page was made.
+	Actionables, WasActionables string
+	Learnings, WasLearnings     string
+}
+
+// Tagged counts the others ticked.
+func (r dayRow) Tagged() (n int) {
+	for _, p := range r.Team {
+		if p.On {
+			n++
+		}
+	}
+	return n
 }
 
 // Saved reports whether the row is in the database.
@@ -96,7 +116,8 @@ type dayData struct {
 
 	SentBack      []string
 	Waiting       int
-	Help          int64 // the UpDocs page on logging hours, or 0
+	Help          int64                // the UpDocs page on logging hours, or 0
+	Invites       []core.MeetingInvite // meetings on this day to add or leave out
 	Error, Notice string
 	Unsaved       bool   // the form holds something that is not saved
 	Focus         string // the row just added
@@ -158,13 +179,34 @@ func (h *handler) loadDay(ctx context.Context, u *core.User, dayStr string, pick
 	if err != nil {
 		return d, err
 	}
+	team, err := h.teammates(ctx, u)
+	if err != nil {
+		return d, err
+	}
 	d.Done = slices.Clone(rows)
+	invites, err := h.app.MeetingInvites(ctx, u.ID)
+	if err != nil {
+		return d, err
+	}
+	for _, i := range invites {
+		if i.Day == dayStr {
+			d.Invites = append(d.Invites, i)
+		}
+		for j := range d.WeekDays {
+			if d.WeekDays[j].Day == i.Day {
+				d.WeekDays[j].Invite = true
+			}
+		}
+	}
 	if d.Editable {
 		suggested, err := h.suggestions(ctx, u, dayStr)
 		if err != nil {
 			return d, err
 		}
 		rows = append(rows, suggested...)
+		if err := h.meetingRows(ctx, u, dayStr, rows, team); err != nil {
+			return d, err
+		}
 		if posted != nil {
 			if rows, err = h.overlay(ctx, u, rows, posted); err != nil {
 				return d, err
@@ -182,6 +224,12 @@ func (h *handler) loadDay(ctx context.Context, u *core.User, dayStr string, pick
 		if d.Tasks, err = h.picker(ctx, u, picked); err != nil {
 			return d, err
 		}
+	}
+	if !d.Editable {
+		if err := h.meetingRows(ctx, u, dayStr, rows, team); err != nil {
+			return d, err
+		}
+		d.Done = slices.Clone(rows)
 	}
 	var tasks []dayRow
 	for _, r := range rows {
@@ -339,13 +387,14 @@ func (h *handler) overlay(ctx context.Context, u *core.User, rows []dayRow, post
 		if i, ok := at[key]; ok {
 			r := &rows[i]
 			if r.Saved() {
-				if !r.Seen || !touched(posted, key) {
+				if !r.Seen || !touched(posted, key) && !meetingTouched(posted, key) {
 					continue
 				}
 				r.WasHours, r.WasNote = posted.Get("was_hours_"+key), posted.Get("was_note_"+key)
 				r.WasProject = id(posted.Get("was_project_" + key))
 			}
 			r.Hours, r.Note, r.ProjectID = hours, note, project
+			typedMeeting(r, posted)
 			continue
 		}
 		switch kind {
@@ -364,8 +413,17 @@ func (h *handler) overlay(ctx context.Context, u *core.User, rows []dayRow, post
 			rows = append(rows, row)
 		case 'n':
 			if k := posted.Get("kind_" + key); otherKind(k) {
-				rows = append(rows, dayRow{Key: key, Kind: k, Seen: true, Added: true,
-					Hours: hours, Note: note, ProjectID: project})
+				row := dayRow{Key: key, Kind: k, Seen: true, Added: true,
+					Hours: hours, Note: note, ProjectID: project}
+				if shared(k) {
+					team, err := h.teammates(ctx, u)
+					if err != nil {
+						return nil, err
+					}
+					row.Team = team
+					typedMeeting(&row, posted)
+				}
+				rows = append(rows, row)
 			}
 		}
 	}
@@ -467,7 +525,7 @@ func unsaved(f url.Values) bool {
 			if strings.TrimSpace(f.Get("hours_"+key)+f.Get("note_"+key)) != "" {
 				return true
 			}
-		case touched(f, key):
+		case touched(f, key) || meetingTouched(f, key):
 			return true
 		}
 	}

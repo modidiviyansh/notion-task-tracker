@@ -28,6 +28,20 @@ UpTime's day screen becomes the diary. It is the only place a day is submitted.
 
 **Two buttons.** Save keeps a draft. **Submit and lock day** locks it, with no approval needed first. A "How this works" link, here and beside Log time on a task, opens the UpDocs page titled "FAQ: Logging hours" when there is one.
 
+## Meetings and standups with others
+
+Whoever logs a standup or meeting says **how long** it was and ticks the **participants**.
+
+- The minutes (MoM) have three parts: **Actionables**, **Key learnings** and **Participants**. Everyone in the meeting can fill them, also after their day is locked. If two people write at once, both texts are kept.
+- Each participant gets a sign: on that day, on its chip in the week strip, in the Inbox and on the bell. **Add to my hours** puts it in their day; **Leave out** drops the sign. Nobody's hours are written for them.
+- The length sets everyone's hours. A participant cannot type a different one. If whoever logged it corrects it, open days follow; submitted and approved days keep what they were locked with.
+- A day with a meeting still waiting cannot be submitted.
+- Any participant can add more people. Someone who has added it to their hours stays in it.
+- Removing the last hours logged against a meeting removes the meeting.
+- A meeting with nobody else and no minutes is an ordinary row.
+
+Data: additive migration `0009_meetings.sql` (`meetings`, `meeting_people`, and `other_time.meeting_id`).
+
 ## Locking and approval
 
 A day locks; a lead decides a week.

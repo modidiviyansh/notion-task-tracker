@@ -79,9 +79,10 @@ func (i item) Link() string {
 }
 
 type pageData struct {
-	Items  []item
-	Pager  core.Pager
-	Unread int
+	Invites []core.MeetingInvite // meetings to add to my hours
+	Items   []item
+	Pager   core.Pager
+	Unread  int
 }
 
 func (h *handler) list(w http.ResponseWriter, r *http.Request, u *core.User) {
@@ -146,10 +147,17 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request, u *core.User) {
 		return
 	}
 
+	invites, err := h.app.MeetingInvites(ctx, u.ID)
+	if err != nil {
+		h.app.ServerError(w, r, err)
+		return
+	}
+
 	d := pageData{
-		Items:  items[:min(len(items), core.PageSize)],
-		Pager:  core.NewPager(r, len(items) > core.PageSize),
-		Unread: unread,
+		Invites: invites,
+		Items:   items[:min(len(items), core.PageSize)],
+		Pager:   core.NewPager(r, len(items) > core.PageSize),
+		Unread:  unread,
 	}
 	h.views.Render(w, r, u, "inbox.html", core.Page{Title: "Inbox", Nav: "inbox", Data: d})
 }

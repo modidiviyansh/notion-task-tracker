@@ -155,6 +155,7 @@ type weekDay struct {
 	Minutes        int
 	Status         string
 	Blockers, Note string // Note says why it was sent back
+	Invite         bool   // a meeting on it is waiting to be added
 }
 
 type entry struct {

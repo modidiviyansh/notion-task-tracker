@@ -10,6 +10,22 @@
   </form>{{end}}
 </header>
 
+{{with .Invites}}
+<section class="card">
+  <h2 class="card-title">Meetings to add to your hours</h2>
+  <ul class="list">
+    {{range .}}<li class="list-row inbox-row is-unread">
+      <span class="inbox-dot" aria-hidden="true"></span>
+      <div class="inbox-body">
+        <p class="inbox-text">You were in {{.By}}'s {{.Kind}} <a href="/hours?day={{.Day}}">{{.Title}}</a> ({{duration .Minutes}}).</p>
+        <p class="inbox-meta muted mono">{{date .Day}}</p>
+      </div>
+      <a class="btn btn-sm" href="/hours?day={{.Day}}">Add hours</a>
+    </li>{{end}}
+  </ul>
+</section>
+{{end}}
+
 {{if .Items}}
 <section class="card">
   <ul class="list">
@@ -49,7 +65,7 @@
   </ul>
   {{template "pager" .Pager}}
 </section>
-{{else}}
+{{else if not .Invites}}
 <section class="card empty">
   <p class="kicker">Inbox</p>
   <h2>All caught up.</h2>
